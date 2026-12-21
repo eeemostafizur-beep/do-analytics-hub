@@ -1,0 +1,10 @@
+# Keep local Excel reports private by default
+DO Report/
+*.xlsx
+*.xls
+*.csv
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/

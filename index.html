@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DO Analytics Hub — Multi-Unit Delivery Order Analysis</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <!-- SheetJS for Excel/CSV parsing & export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Chart.js for interactive visualizations -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 3v18h18" />
+            <rect x="7" y="10" width="3" height="7" rx="1" />
+            <rect x="12" y="6" width="3" height="11" rx="1" />
+            <rect x="17" y="13" width="3" height="4" rx="1" />
+          </svg>
+        </div>
+        <div>
+          <h1>DO Analytics Hub</h1>
+          <p class="subtitle">Multi-Unit Delivery Order, Sales Return &amp; Dispatch Analysis</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="datasetBadge" class="status-pill hidden">0 units · 0 SKUs</span>
+        <button id="btnLoadSamples" class="btn btn-secondary hidden" title="Load Excel files from local DO Report folder">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Load Workspace Reports
+        </button>
+        <label class="btn btn-primary" for="fileInput">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Upload DO Excel
+        </label>
+        <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" multiple hidden />
+        <button id="btnExportXlsx" class="btn btn-secondary" disabled title="Export currently filtered data to Excel">
+          Export Excel
+        </button>
+        <button id="btnClearAll" class="btn btn-ghost danger-text" disabled title="Remove all uploaded units">
+          Clear
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Empty / Dropzone State -->
+      <section id="emptyState" class="empty-state">
+        <div id="dropZone" class="dropzone" tabindex="0" role="button" aria-label="Upload DO Excel files">
+          <div class="dropzone-icon">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <path d="M12 18v-6"/>
+              <path d="m9 15 3-3 3 3"/>
+            </svg>
+          </div>
+          <h2>Drop your DO Excel files from different units here</h2>
+          <p>
+            Supports multiple <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> reports at once
+            (e.g. <strong>ALL.Net</strong>, <strong>Best Buy.Net</strong>, <strong>MKT.Net</strong>).
+            Unit names, report dates, and grand-total rows are detected automatically.
+          </p>
+          <div class="dropzone-actions">
+            <label class="btn btn-primary btn-lg" for="fileInput">Choose Excel Files</label>
+            <button id="btnLoadSamplesEmpty" class="btn btn-secondary btn-lg hidden">Load Local DO Report Files</button>
+          </div>
+          <div class="schema-hint">
+            Recognized columns: <code>ITEM_ID</code>, <code>ITEM_NAME</code>, <code>ITEM_CLASS_NAME</code>, <code>NCGP_NAME</code>, <code>ITEM_COMPANY</code>, <code>TOTAL_DO</code>, <code>TOTAL_SR</code>, <code>TOTAL_DC</code>, <code>NET_DO</code>, <code>NET_QTY</code>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dashboard State -->
+      <div id="dashboard" class="dashboard hidden">
+        <!-- Uploaded Units Bar & Quick Drop Strip -->
+        <section class="units-bar card">
+          <div class="units-bar-header">
+            <div class="units-bar-title">
+              <span class="section-label">Uploaded Units</span>
+              <span id="doubleCountBanner" class="warn-pill hidden" title="ALL.Net appears to be a consolidated summary report. Select a single unit or uncheck ALL.Net when combining sub-units to avoid double counting.">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span></span>
+              </span>
+            </div>
+            <div class="units-bar-actions">
+              <span class="hint-text">Click a unit chip to toggle it in charts &amp; KPIs · Drag more files anywhere to add</span>
+            </div>
+          </div>
+          <div id="unitChips" class="unit-chips"></div>
+        </section>
+
+        <!-- Filter Toolbar -->
+        <section class="filters-bar card">
+          <div class="filter-group">
+            <label for="filterNcgp">NCGP / Brand</label>
+            <select id="filterNcgp">
+              <option value="ALL">All Brands</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="filterCompany">Company</label>
+            <select id="filterCompany">
+              <option value="ALL">All Companies</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="filterClass">Item Class</label>
+            <select id="filterClass">
+              <option value="ALL">All Classes</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="filterStatus">Net DO Status</label>
+            <select id="filterStatus">
+              <option value="ALL">All Items</option>
+              <option value="POS">Positive Net DO (&gt; 0)</option>
+              <option value="NEG">Negative Net DO (&lt; 0)</option>
+              <option value="SR">Has Sales Return (SR &gt; 0)</option>
+              <option value="DC">Has Delivery/DC (DC &gt; 0)</option>
+            </select>
+          </div>
+          <div class="filter-group filter-search">
+            <label for="filterSearch">Search SKU / Name / Class</label>
+            <input id="filterSearch" type="search" placeholder="e.g. 881431, Rice Washing Net, Chair..." />
+          </div>
+          <div class="filter-group filter-reset">
+            <label>&nbsp;</label>
+            <button id="btnResetFilters" class="btn btn-secondary">Reset</button>
+          </div>
+        </section>
+
+        <!-- KPI Summary Cards -->
+        <section class="kpi-grid" aria-label="Key Performance Indicators">
+          <div class="kpi-card">
+            <div class="kpi-label">Gross DO Value</div>
+            <div id="kpiGrossDo" class="kpi-value">—</div>
+            <div id="kpiGrossQty" class="kpi-sub">Qty: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Sales Return (SR)</div>
+            <div id="kpiSr" class="kpi-value text-amber">—</div>
+            <div id="kpiSrSub" class="kpi-sub">—% of Gross DO</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Delivery / DC</div>
+            <div id="kpiDc" class="kpi-value text-indigo">—</div>
+            <div id="kpiDcSub" class="kpi-sub">—% of Gross DO</div>
+          </div>
+          <div class="kpi-card kpi-highlight">
+            <div class="kpi-label">Net DO Value</div>
+            <div id="kpiNetDo" class="kpi-value">—</div>
+            <div id="kpiNetSub" class="kpi-sub">Net Qty: —</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Net Realization</div>
+            <div id="kpiRealization" class="kpi-value">—</div>
+            <div id="kpiRealizationSub" class="kpi-sub">Net DO ÷ Gross DO</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Filtered Records</div>
+            <div id="kpiRows" class="kpi-value">—</div>
+            <div id="kpiNegCount" class="kpi-sub">— negative Net DO</div>
+          </div>
+        </section>
+
+        <!-- Navigation Tabs -->
+        <nav class="tabs-nav" role="tablist">
+          <button class="tab-btn active" data-tab="overview" role="tab" aria-selected="true">Overview &amp; Charts</button>
+          <button class="tab-btn" data-tab="compare" role="tab" aria-selected="false">Unit Comparison</button>
+          <button class="tab-btn" data-tab="groups" role="tab" aria-selected="false">Brand &amp; Class Pivot</button>
+          <button class="tab-btn" data-tab="explorer" role="tab" aria-selected="false">Item Explorer</button>
+        </nav>
+
+        <!-- TAB 1: Overview & Charts -->
+        <section id="tab-overview" class="tab-panel active">
+          <div class="charts-grid-2">
+            <div class="card chart-card">
+              <div class="card-header">
+                <div>
+                  <h3>Unit Performance Comparison</h3>
+                  <p>Gross DO, DC, SR &amp; Net DO across all uploaded units</p>
+                </div>
+                <span class="badge">All Uploaded Units</span>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chartUnits"></canvas>
+              </div>
+            </div>
+
+            <div class="card chart-card">
+              <div class="card-header">
+                <div>
+                  <h3>DO Value Waterfall</h3>
+                  <p>Gross DO minus Sales Return &amp; DC for active selection</p>
+                </div>
+                <span id="badgeWaterfallScope" class="badge">Active Selection</span>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="chartWaterfall"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="charts-grid-2">
+            <div class="card chart-card">
+              <div class="card-header">
+                <div>
+                  <h3>Top 12 NCGP / Brand Groups by Net DO</h3>
+                  <p>Click any bar to filter by that brand group</p>
+                </div>
+                <select id="ncgpChartMetric" class="mini-select">
+                  <option value="NET_DO">By Net DO</option>
+                  <option value="TOTAL_DO">By Gross DO</option>
+                  <option value="TOTAL_DC">By DC Value</option>
+                  <option value="TOTAL_SR">By Sales Return</option>
+                </select>
+              </div>
+              <div class="chart-wrap chart-tall">
+                <canvas id="chartNcgp"></canvas>
+              </div>
+            </div>
+
+            <div class="card chart-card">
+              <div class="card-header">
+                <div>
+                  <h3>Breakdown by Company Code</h3>
+                  <p>Gross DO vs Net DO across <code>ITEM_COMPANY</code></p>
+                </div>
+              </div>
+              <div class="chart-wrap chart-tall">
+                <canvas id="chartCompany"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="charts-grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Top 10 Items — Highest Net DO</h3>
+                  <p>Strongest positive net delivery order items</p>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table compact" id="tableTopPos">
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Brand</th>
+                      <th class="num">Gross DO</th>
+                      <th class="num">Net DO</th>
+                      <th class="num">Net Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Top 10 Items — Most Negative Net DO</h3>
+                  <p>Items where DC + SR exceed Gross DO</p>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table compact" id="tableTopNeg">
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Brand</th>
+                      <th class="num">Gross DO</th>
+                      <th class="num">DC + SR</th>
+                      <th class="num">Net DO</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: Unit Comparison Matrix -->
+        <section id="tab-compare" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Unit Summary Scorecard</h3>
+                <p>Side-by-side totals across every uploaded unit (respecting current brand, company &amp; class filters)</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table" id="tableUnitSummary">
+                <thead>
+                  <tr>
+                    <th>Unit</th>
+                    <th>Period / Date</th>
+                    <th class="num">SKUs</th>
+                    <th class="num">Gross DO</th>
+                    <th class="num">Sales Return</th>
+                    <th class="num">SR %</th>
+                    <th class="num">Delivery / DC</th>
+                    <th class="num">DC %</th>
+                    <th class="num">Net DO</th>
+                    <th class="num">Net Qty</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div id="allGapNote" class="info-callout hidden"></div>
+          </div>
+
+          <div class="card" style="margin-top: 16px;">
+            <div class="card-header">
+              <div>
+                <h3>Cross-Unit Matrix</h3>
+                <p>Compare units side-by-side by Brand Group, Item Class, or Individual SKU</p>
+              </div>
+              <div class="inline-controls">
+                <select id="compareGroupBy" class="mini-select">
+                  <option value="NCGP_NAME">Group by NCGP / Brand</option>
+                  <option value="ITEM_COMPANY">Group by Company Code</option>
+                  <option value="ITEM_CLASS_NAME">Group by Item Class (Top 100)</option>
+                  <option value="ITEM_ID">Group by Item SKU (Top 100)</option>
+                </select>
+                <select id="compareMetric" class="mini-select">
+                  <option value="NET_DO">Metric: Net DO</option>
+                  <option value="TOTAL_DO">Metric: Gross DO</option>
+                  <option value="TOTAL_DC">Metric: Delivery / DC</option>
+                  <option value="TOTAL_SR">Metric: Sales Return</option>
+                  <option value="NET_QTY">Metric: Net Qty</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table" id="tableCrossUnit">
+                <thead></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Brand & Class Pivot -->
+        <section id="tab-groups" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Grouped Performance Pivot</h3>
+                <p>Click any row to drill down in Item Explorer</p>
+              </div>
+              <div class="segmented" id="pivotGroupToggle">
+                <button class="seg-btn active" data-group="NCGP_NAME">NCGP / Brand</button>
+                <button class="seg-btn" data-group="ITEM_CLASS_NAME">Item Class</button>
+                <button class="seg-btn" data-group="ITEM_COMPANY">Company Code</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table sortable" id="tablePivot">
+                <thead>
+                  <tr>
+                    <th data-sort="key">Group</th>
+                    <th class="num" data-sort="skus">SKUs</th>
+                    <th class="num" data-sort="TOTAL_DO">Gross DO</th>
+                    <th class="num" data-sort="TOTAL_DO_QTY">Gross Qty</th>
+                    <th class="num" data-sort="TOTAL_SR">Sales Return</th>
+                    <th class="num" data-sort="srPct">SR %</th>
+                    <th class="num" data-sort="TOTAL_DC">Delivery / DC</th>
+                    <th class="num" data-sort="dcPct">DC %</th>
+                    <th class="num" data-sort="NET_DO">Net DO</th>
+                    <th class="num" data-sort="NET_QTY">Net Qty</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: Item Explorer -->
+        <section id="tab-explorer" class="tab-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Item-Level DO Explorer</h3>
+                <p id="explorerMeta">Showing 0 items</p>
+              </div>
+              <div class="inline-controls">
+                <label class="hint-text" for="pageSizeSelect">Rows:</label>
+                <select id="pageSizeSelect" class="mini-select">
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                  <option value="250">250</option>
+                </select>
+                <button id="btnExportCsv" class="btn btn-secondary btn-sm">Export CSV</button>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table sortable" id="tableExplorer">
+                <thead>
+                  <tr>
+                    <th data-sort="unit">Unit</th>
+                    <th data-sort="ITEM_ID">Item ID</th>
+                    <th data-sort="ITEM_NAME">Item Name</th>
+                    <th data-sort="NCGP_NAME">Brand</th>
+                    <th data-sort="ITEM_CLASS_NAME">Class</th>
+                    <th data-sort="ITEM_COMPANY">Co.</th>
+                    <th class="num" data-sort="TOTAL_DO">Gross DO</th>
+                    <th class="num" data-sort="TOTAL_SR">SR</th>
+                    <th class="num" data-sort="TOTAL_DC">DC</th>
+                    <th class="num" data-sort="NET_DO">Net DO</th>
+                    <th class="num" data-sort="NET_QTY">Net Qty</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div class="pagination-bar">
+              <span id="pageInfo" class="hint-text">Page 1 of 1</span>
+              <div class="pagination-btns">
+                <button id="btnPrevPage" class="btn btn-secondary btn-sm">Previous</button>
+                <button id="btnNextPage" class="btn btn-secondary btn-sm">Next</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Full-window drag overlay -->
+  <div id="dragOverlay" class="drag-overlay hidden">
+    <div class="drag-overlay-box">
+      <h3>Drop Excel / CSV files to add units</h3>
+      <p>Files are processed locally in your browser and saved automatically</p>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
