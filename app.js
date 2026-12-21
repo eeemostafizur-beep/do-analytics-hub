@@ -423,7 +423,17 @@
           name: parsed.name, sheetName: parsed.sheetName,
           reportDate: parsed.reportDate, isAggregate: parsed.isAggregate
         }));
-        formData.append("rows", JSON.stringify(parsed.rows));
+        const rowsJsonBlob = new Blob([JSON.stringify(parsed.rows)], { type: "application/json" });
+        let rowsUploadBlob = rowsJsonBlob;
+        let rowsUploadName = "rows.json";
+        if (typeof CompressionStream !== "undefined") {
+          try {
+            const compressedStream = rowsJsonBlob.stream().pipeThrough(new CompressionStream("gzip"));
+            rowsUploadBlob = await new Response(compressedStream).blob();
+            rowsUploadName = "rows.json.gz";
+          } catch (_) {}
+        }
+        formData.append("rowsFile", rowsUploadBlob, rowsUploadName);
         if (notes) formData.append("notes", notes);
 
         await apiFetch("/api/reports", { method: "POST", body: formData });

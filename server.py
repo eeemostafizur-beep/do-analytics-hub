@@ -46,7 +46,13 @@ DEFAULT_CMS = {
 }
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024  # 32 MB max upload
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 MB max upload
+app.config["MAX_FORM_MEMORY_SIZE"] = 32 * 1024 * 1024  # 32 MB max form field
+
+
+@app.errorhandler(413)
+def handle_413(_err):
+    return jsonify({"error": "Upload exceeds the 64 MB server limit."}), 413
 
 
 # ---------------------------------------------------------------------------
@@ -1083,17 +1089,24 @@ def api_upload_report():
     user = get_current_user()
     file_storage = request.files.get("file")
     meta_raw = request.form.get("meta", "")
+    rows_file = request.files.get("rowsFile")
     rows_raw = request.form.get("rows", "")
     notes = str(request.form.get("notes", "")).strip()[:500]
 
     if not file_storage or not file_storage.filename:
         return jsonify({"error": "Excel file is required."}), 400
-    if not meta_raw or not rows_raw:
+    if not meta_raw or (not rows_raw and not rows_file):
         return jsonify({"error": "Parsed report metadata and rows are required."}), 400
 
     try:
         meta = json.loads(meta_raw)
-        rows = json.loads(rows_raw)
+        if rows_file:
+            raw_bytes = rows_file.read()
+            if raw_bytes[:2] == b"\x1f\x8b":
+                raw_bytes = gzip.decompress(raw_bytes)
+            rows = json.loads(raw_bytes.decode("utf-8"))
+        else:
+            rows = json.loads(rows_raw)
         if not isinstance(rows, list) or len(rows) == 0:
             return jsonify({"error": "Report contains no valid item rows."}), 400
     except Exception:
