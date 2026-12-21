@@ -1,8 +1,13 @@
-# Keep local Excel reports private by default
+# Keep local Excel reports and local SQLite DB private
 DO Report/
 *.xlsx
 *.xls
 *.csv
+*.db
+__pycache__/
+*.pyc
+.venv/
+venv/
 
 # OS / editor noise
 .DS_Store

@@ -1,34 +1,62 @@
 /* ==========================================================================
-   DO Analytics Hub — Multi-Unit Delivery Order Analysis
-   Client-side Excel/CSV parser, IndexedDB persistence, Chart.js analytics
+   DO Analytics Hub — Full-Stack Client
+   Auth + Roles, Sidebar Navigation, Server-Retained Excel Files, Analytics
    ========================================================================== */
 
 (() => {
   "use strict";
 
-  const DB_NAME = "do_analytics_hub_v1";
-  const STORE_NAME = "units";
   const UNIT_COLORS = [
-    "#2563eb", // blue
-    "#059669", // emerald
-    "#7c3aed", // violet
-    "#ea580c", // orange
-    "#0891b2", // cyan
-    "#db2777", // pink
-    "#ca8a04", // yellow-amber
-    "#4f46e5"  // indigo
+    "#2563eb", "#059669", "#7c3aed", "#ea580c",
+    "#0891b2", "#db2777", "#ca8a04", "#4f46e5"
   ];
 
-  const LOCAL_SAMPLE_FILES = [
-    "DO Report/DO Summary - Item (ALL.Net) As Of 20-12-26.xlsx",
-    "DO Report/DO Summary - Item (Best Buy.Net) As Of 20-12-26.xlsx",
-    "DO Report/DO Summary - Item (MKT.Net) As Of 20-12-26.xlsx"
-  ];
+  const VIEW_META = {
+    overview: {
+      title: "Overview & Charts",
+      subtitle: "Multi-Unit Delivery Order, Sales Return & Dispatch Analysis",
+      isAnalytics: true
+    },
+    compare: {
+      title: "Unit Comparison",
+      subtitle: "Side-by-side scorecard & cross-unit reconciliation matrix",
+      isAnalytics: true
+    },
+    groups: {
+      title: "Brand & Class Pivot",
+      subtitle: "Grouped performance across NCGP brands, item classes & company codes",
+      isAnalytics: true
+    },
+    explorer: {
+      title: "Item Explorer",
+      subtitle: "Searchable, sortable SKU-level DO data with Excel/CSV export",
+      isAnalytics: true
+    },
+    files: {
+      title: "Retained Excel Files",
+      subtitle: "Permanently stored DO workbooks in the server database",
+      isAnalytics: false
+    },
+    admin: {
+      title: "User Management",
+      subtitle: "Create accounts, assign roles, and control access",
+      isAnalytics: false
+    }
+  };
 
-  // Application State
+  const ROLE_LABELS = {
+    super_admin: "Super Admin",
+    admin: "Admin",
+    analyst: "Analyst",
+    viewer: "Viewer"
+  };
+
   const state = {
-    units: [], // { id, name, fileName, sheetName, reportDate, isAggregate, color, rows: [...], summary: {...} }
+    user: null,
+    units: [], // Server-retained reports with parsed rows
+    users: [], // Admin user list
     selectedUnitIds: new Set(),
+    activeView: "overview",
     filters: {
       ncgp: "ALL",
       company: "ALL",
@@ -36,7 +64,6 @@
       status: "ALL",
       search: ""
     },
-    activeTab: "overview",
     ncgpChartMetric: "NET_DO",
     compareGroupBy: "NCGP_NAME",
     compareMetric: "NET_DO",
@@ -45,75 +72,17 @@
     explorerSort: { col: "NET_DO", dir: "desc" },
     explorerPage: 1,
     explorerPageSize: 50,
-    charts: {
-      units: null,
-      waterfall: null,
-      ncgp: null,
-      company: null
-    }
+    charts: { units: null, waterfall: null, ncgp: null, company: null }
   };
 
-  // DOM helpers
   const $ = (id) => document.getElementById(id);
-  const dom = {
-    fileInput: $("fileInput"),
-    emptyState: $("emptyState"),
-    dropZone: $("dropZone"),
-    dashboard: $("dashboard"),
-    datasetBadge: $("datasetBadge"),
-    btnLoadSamples: $("btnLoadSamples"),
-    btnLoadSamplesEmpty: $("btnLoadSamplesEmpty"),
-    btnExportXlsx: $("btnExportXlsx"),
-    btnExportCsv: $("btnExportCsv"),
-    btnClearAll: $("btnClearAll"),
-    unitChips: $("unitChips"),
-    doubleCountBanner: $("doubleCountBanner"),
-    filterNcgp: $("filterNcgp"),
-    filterCompany: $("filterCompany"),
-    filterClass: $("filterClass"),
-    filterStatus: $("filterStatus"),
-    filterSearch: $("filterSearch"),
-    btnResetFilters: $("btnResetFilters"),
-    kpiGrossDo: $("kpiGrossDo"),
-    kpiGrossQty: $("kpiGrossQty"),
-    kpiSr: $("kpiSr"),
-    kpiSrSub: $("kpiSrSub"),
-    kpiDc: $("kpiDc"),
-    kpiDcSub: $("kpiDcSub"),
-    kpiNetDo: $("kpiNetDo"),
-    kpiNetSub: $("kpiNetSub"),
-    kpiRealization: $("kpiRealization"),
-    kpiRealizationSub: $("kpiRealizationSub"),
-    kpiRows: $("kpiRows"),
-    kpiNegCount: $("kpiNegCount"),
-    badgeWaterfallScope: $("badgeWaterfallScope"),
-    ncgpChartMetric: $("ncgpChartMetric"),
-    compareGroupBy: $("compareGroupBy"),
-    compareMetric: $("compareMetric"),
-    allGapNote: $("allGapNote"),
-    tableTopPos: $("tableTopPos"),
-    tableTopNeg: $("tableTopNeg"),
-    tableUnitSummary: $("tableUnitSummary"),
-    tableCrossUnit: $("tableCrossUnit"),
-    tablePivot: $("tablePivot"),
-    tableExplorer: $("tableExplorer"),
-    explorerMeta: $("explorerMeta"),
-    pageSizeSelect: $("pageSizeSelect"),
-    pageInfo: $("pageInfo"),
-    btnPrevPage: $("btnPrevPage"),
-    btnNextPage: $("btnNextPage"),
-    dragOverlay: $("dragOverlay"),
-    toastContainer: $("toastContainer")
-  };
 
   /* -------------------- Formatters -------------------- */
-  const fmtNum = (val, decimals = 2) => {
-    const n = Number(val) || 0;
-    return n.toLocaleString("en-US", {
+  const fmtNum = (val, decimals = 2) =>
+    (Number(val) || 0).toLocaleString("en-US", {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals
     });
-  };
 
   const fmtInt = (val) => (Number(val) || 0).toLocaleString("en-US");
 
@@ -127,9 +96,29 @@
     return fmtNum(n, 2);
   };
 
-  const fmtPct = (num, denom) => {
-    if (!denom) return "0.0%";
-    return `${((num / denom) * 100).toFixed(1)}%`;
+  const fmtPct = (num, denom) => (denom ? `${((num / denom) * 100).toFixed(1)}%` : "0.0%");
+
+  const fmtBytes = (bytes) => {
+    const b = Number(bytes) || 0;
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+    return `${b} B`;
+  };
+
+  const fmtDateTime = (iso) => {
+    if (!iso) return "Never";
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    } catch {
+      return iso;
+    }
   };
 
   const escapeHtml = (str) =>
@@ -143,59 +132,96 @@
     const el = document.createElement("div");
     el.className = `toast${isError ? " error" : ""}`;
     el.textContent = message;
-    dom.toastContainer.appendChild(el);
+    $("toastContainer").appendChild(el);
     setTimeout(() => {
       el.style.opacity = "0";
       el.style.transition = "opacity 0.25s ease";
       setTimeout(() => el.remove(), 260);
-    }, 3400);
+    }, 3600);
   }
 
-  /* -------------------- IndexedDB Persistence -------------------- */
-  function openDb() {
-    return new Promise((resolve, reject) => {
-      if (!window.indexedDB) return resolve(null);
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: "id" });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+  function canUpload() {
+    return state.user && ["super_admin", "admin", "analyst"].includes(state.user.role);
+  }
+
+  function isAdmin() {
+    return state.user && ["super_admin", "admin"].includes(state.user.role);
+  }
+
+  /* -------------------- API Helper -------------------- */
+  async function apiFetch(url, options = {}) {
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      ...options
     });
+    const isJson = (res.headers.get("content-type") || "").includes("application/json");
+    const data = isJson ? await res.json().catch(() => ({})) : {};
+    if (res.status === 401 && url !== "/api/auth/login" && url !== "/api/auth/me") {
+      showAuthScreen();
+      throw new Error(data.error || "Session expired. Please sign in again.");
+    }
+    if (!res.ok) {
+      throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
   }
 
-  async function saveUnitsToDb() {
-    try {
-      const db = await openDb();
-      if (!db) return;
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      store.clear();
-      for (const unit of state.units) {
-        store.put(unit);
-      }
-    } catch (err) {
-      console.warn("IndexedDB save skipped:", err);
-    }
+  /* -------------------- Auth UI & Flow -------------------- */
+  function showAuthScreen(mode = "login") {
+    state.user = null;
+    $("appShell").classList.add("hidden");
+    $("authScreen").classList.remove("hidden");
+    setAuthMode(mode);
   }
 
-  async function loadUnitsFromDb() {
-    try {
-      const db = await openDb();
-      if (!db) return [];
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const req = tx.objectStore(STORE_NAME).getAll();
-        req.onsuccess = () => resolve(req.result || []);
-        req.onerror = () => reject(req.error);
-      });
-    } catch (err) {
-      console.warn("IndexedDB load skipped:", err);
-      return [];
-    }
+  function setAuthMode(mode) {
+    const isLogin = mode === "login";
+    $("authTabLogin").classList.toggle("active", isLogin);
+    $("authTabRegister").classList.toggle("active", !isLogin);
+    $("loginForm").classList.toggle("hidden", !isLogin);
+    $("registerForm").classList.toggle("hidden", isLogin);
+    $("authError").classList.add("hidden");
+  }
+
+  function showAuthError(msg) {
+    const box = $("authError");
+    box.textContent = msg;
+    box.classList.remove("hidden");
+  }
+
+  function enterApp(user) {
+    state.user = user;
+    $("authScreen").classList.add("hidden");
+    $("appShell").classList.remove("hidden");
+    renderUserChrome();
+    loadRetainedReports();
+    if (isAdmin()) loadAdminUsers();
+  }
+
+  function renderUserChrome() {
+    const u = state.user;
+    if (!u) return;
+    const initials = (u.fullName || u.email)
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((s) => s[0].toUpperCase())
+      .join("") || "U";
+    $("userAvatar").textContent = initials;
+    $("userName").textContent = u.fullName;
+    $("userEmail").textContent = u.email;
+    const badge = $("userRoleBadge");
+    badge.textContent = ROLE_LABELS[u.role] || u.role;
+    badge.className = `role-badge role-${u.role}`;
+
+    $("navAdminSection").classList.toggle("hidden", !isAdmin());
+    $("btnUploadTop").classList.toggle("hidden", !canUpload());
+    $("emptyUploadActions").classList.toggle("hidden", !canUpload());
+    $("filesUploadBox").classList.toggle("hidden", !canUpload());
+
+    // Only super_admin can assign super_admin role in create user modal
+    const superOpt = $("adminNewRole").querySelector('option[value="super_admin"]');
+    if (superOpt) superOpt.hidden = u.role !== "super_admin";
   }
 
   /* -------------------- Excel / CSV Parsing -------------------- */
@@ -212,8 +238,7 @@
   function toNum(v) {
     if (v === null || v === undefined || v === "") return 0;
     if (typeof v === "number") return Number.isFinite(v) ? v : 0;
-    const cleaned = String(v).replace(/,/g, "").trim();
-    const n = Number(cleaned);
+    const n = Number(String(v).replace(/,/g, "").trim());
     return Number.isFinite(n) ? n : 0;
   }
 
@@ -223,17 +248,14 @@
 
   function pickField(normObj, candidates) {
     for (const c of candidates) {
-      if (normObj[c] !== undefined && normObj[c] !== null && normObj[c] !== "") {
-        return normObj[c];
-      }
+      if (normObj[c] !== undefined && normObj[c] !== null && normObj[c] !== "") return normObj[c];
     }
     return "";
   }
 
   function computeSummary(rows) {
     let TOTAL_DO = 0, TOTAL_DO_QTY = 0, TOTAL_SR = 0, TOTAL_SR_QTY = 0;
-    let TOTAL_DC = 0, TOTAL_DC_QTY = 0, DO = 0, NET_QTY = 0, NET_DISC = 0, NET_DO = 0;
-    let negCount = 0;
+    let TOTAL_DC = 0, TOTAL_DC_QTY = 0, DO = 0, NET_QTY = 0, NET_DISC = 0, NET_DO = 0, negCount = 0;
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
       TOTAL_DO += r.TOTAL_DO;
@@ -249,51 +271,34 @@
       if (r.NET_DO < 0) negCount++;
     }
     return {
-      skus: rows.length,
-      negCount,
-      TOTAL_DO,
-      TOTAL_DO_QTY,
-      TOTAL_SR,
-      TOTAL_SR_QTY,
-      TOTAL_DC,
-      TOTAL_DC_QTY,
-      DO,
-      NET_QTY,
-      NET_DISC,
-      NET_DO
+      skus: rows.length, negCount,
+      TOTAL_DO, TOTAL_DO_QTY, TOTAL_SR, TOTAL_SR_QTY,
+      TOTAL_DC, TOTAL_DC_QTY, DO, NET_QTY, NET_DISC, NET_DO
     };
   }
 
   function parseWorkbookBuffer(arrayBuffer, fileName) {
     if (typeof XLSX === "undefined") {
-      throw new Error("Excel parser library (SheetJS) failed to load. Check your internet connection.");
+      throw new Error("Excel parser library (SheetJS) failed to load.");
     }
     const wb = XLSX.read(arrayBuffer, { type: "array" });
     const sheetName = wb.SheetNames[0];
     const ws = wb.Sheets[sheetName];
     const rawRows = XLSX.utils.sheet_to_json(ws, { defval: "" });
-
-    if (!rawRows.length) {
-      throw new Error(`No rows found in ${fileName}`);
-    }
+    if (!rawRows.length) throw new Error(`No rows found in ${fileName}`);
 
     const { unitName, reportDate, isAggregate } = extractMetaFromFilename(fileName);
     const parsedRows = [];
-    let skippedTotals = 0;
 
     for (let i = 0; i < rawRows.length; i++) {
       const raw = rawRows[i];
       const norm = {};
-      for (const k of Object.keys(raw)) {
-        norm[normalizeKey(k)] = raw[k];
-      }
+      for (const k of Object.keys(raw)) norm[normalizeKey(k)] = raw[k];
 
       const itemId = String(pickField(norm, ["ITEM_ID", "SKU", "ITEM_CODE", "CODE", "ID"])).trim();
       const itemName = String(pickField(norm, ["ITEM_NAME", "ITEM_DESCRIPTION", "DESCRIPTION", "PRODUCT_NAME", "NAME"])).trim();
 
-      // Skip grand-total / empty footer rows
       if ((!itemId && !itemName) || /^(grand\s*)?total$/i.test(itemId) || /^(grand\s*)?total$/i.test(itemName)) {
-        skippedTotals++;
         continue;
       }
 
@@ -309,13 +314,10 @@
       const totalDc = toNum(norm.TOTAL_DC ?? norm.DC ?? norm.DELIVERY_CHALLAN);
       const totalDcQty = toNum(norm.TOTAL_DC_QTY ?? norm.DC_QTY);
 
-      const hasDo = norm.DO !== undefined && norm.DO !== "";
-      const doVal = hasDo ? toNum(norm.DO) : (totalDo - totalSr - totalDc);
-      const hasNetQty = norm.NET_QTY !== undefined && norm.NET_QTY !== "";
-      const netQty = hasNetQty ? toNum(norm.NET_QTY) : (totalDoQty - totalSrQty - totalDcQty);
+      const doVal = norm.DO !== undefined && norm.DO !== "" ? toNum(norm.DO) : (totalDo - totalSr - totalDc);
+      const netQty = norm.NET_QTY !== undefined && norm.NET_QTY !== "" ? toNum(norm.NET_QTY) : (totalDoQty - totalSrQty - totalDcQty);
       const netDisc = toNum(norm.NET_DISC ?? norm.DISCOUNT);
-      const hasNetDo = norm.NET_DO !== undefined && norm.NET_DO !== "";
-      const netDo = hasNetDo ? toNum(norm.NET_DO) : (doVal - netDisc);
+      const netDo = norm.NET_DO !== undefined && norm.NET_DO !== "" ? toNum(norm.NET_DO) : (doVal - netDisc);
 
       parsedRows.push({
         unit: unitName,
@@ -338,147 +340,101 @@
       });
     }
 
-    if (!parsedRows.length) {
-      throw new Error(`Could not find valid item rows in ${fileName}`);
-    }
-
-    return {
-      id: `${unitName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: unitName,
-      fileName,
-      sheetName,
-      reportDate,
-      isAggregate,
-      color: UNIT_COLORS[0],
-      rows: parsedRows,
-      skippedTotals,
-      summary: computeSummary(parsedRows)
-    };
+    if (!parsedRows.length) throw new Error(`Could not find valid item rows in ${fileName}`);
+    return { name: unitName, sheetName, reportDate, isAggregate, rows: parsedRows };
   }
 
+  /* -------------------- Server Data Sync -------------------- */
   function assignUnitColors() {
     state.units.forEach((u, idx) => {
       u.color = UNIT_COLORS[idx % UNIT_COLORS.length];
     });
   }
 
-  function applySmartDefaultSelection(newlyAddedIds = []) {
+  function applySmartDefaultSelection() {
     if (!state.units.length) {
       state.selectedUnitIds.clear();
       return;
     }
-    const aggUnits = state.units.filter((u) => u.isAggregate);
-    const subUnits = state.units.filter((u) => !u.isAggregate);
-
-    // If nothing selected yet (initial load), select ALL.Net if present alongside sub-units so user sees true full totals without double-counting; otherwise select all sub-units.
-    if (state.selectedUnitIds.size === 0) {
-      if (aggUnits.length && subUnits.length) {
-        state.selectedUnitIds.add(aggUnits[0].id);
-      } else {
-        state.units.forEach((u) => state.selectedUnitIds.add(u.id));
-      }
-      return;
+    const validIds = new Set(state.units.map((u) => u.id));
+    for (const id of Array.from(state.selectedUnitIds)) {
+      if (!validIds.has(id)) state.selectedUnitIds.delete(id);
     }
+    if (state.selectedUnitIds.size > 0) return;
 
-    // If user uploaded additional files later:
-    const hasAggSelected = state.units.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
-    for (const id of newlyAddedIds) {
-      const u = state.units.find((x) => x.id === id);
-      if (!u) continue;
-      if (u.isAggregate && state.selectedUnitIds.size > 0) {
-        // Don't auto-merge ALL.Net on top of already-selected sub-units to avoid double counting
-        continue;
-      }
-      if (!u.isAggregate && hasAggSelected) {
-        // Keep ALL.Net selected cleanly; user can switch to sub-units with one click
-        continue;
-      }
-      state.selectedUnitIds.add(id);
+    const agg = state.units.find((u) => u.isAggregate);
+    const hasSub = state.units.some((u) => !u.isAggregate);
+    if (agg && hasSub) {
+      state.selectedUnitIds.add(agg.id);
+    } else {
+      state.units.forEach((u) => state.selectedUnitIds.add(u.id));
     }
   }
 
-  async function ingestFiles(fileList) {
+  async function loadRetainedReports(showToast = false) {
+    try {
+      const data = await apiFetch("/api/reports/all-data");
+      state.units = data.reports || [];
+      assignUnitColors();
+      applySmartDefaultSelection();
+      populateFilterOptions();
+      renderAll();
+      if (showToast) toast(`Synced ${state.units.length} retained file${state.units.length === 1 ? "" : "s"} from server.`);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  async function ingestAndUploadFiles(fileList) {
+    if (!canUpload()) {
+      toast("Your account has Viewer (read-only) access and cannot upload files.", true);
+      return;
+    }
     const files = Array.from(fileList || []);
     if (!files.length) return;
 
-    const newlyAddedIds = [];
-    let successCount = 0;
+    toast(`Parsing & uploading ${files.length} file${files.length > 1 ? "s" : ""}...`);
+    let uploaded = 0;
 
     for (const file of files) {
       try {
         const buffer = await file.arrayBuffer();
-        const unit = parseWorkbookBuffer(buffer, file.name);
-        // Replace existing unit with same name if re-uploaded
-        const existingIdx = state.units.findIndex((u) => u.name.toLowerCase() === unit.name.toLowerCase());
-        if (existingIdx >= 0) {
-          const oldId = state.units[existingIdx].id;
-          const wasSelected = state.selectedUnitIds.has(oldId);
-          state.units[existingIdx] = unit;
-          if (wasSelected) {
-            state.selectedUnitIds.delete(oldId);
-            state.selectedUnitIds.add(unit.id);
-          }
-        } else {
-          state.units.push(unit);
-          newlyAddedIds.push(unit.id);
-        }
-        successCount++;
+        const parsed = parseWorkbookBuffer(buffer, file.name);
+        const formData = new FormData();
+        formData.append("file", file, file.name);
+        formData.append("meta", JSON.stringify({
+          name: parsed.name,
+          sheetName: parsed.sheetName,
+          reportDate: parsed.reportDate,
+          isAggregate: parsed.isAggregate
+        }));
+        formData.append("rows", JSON.stringify(parsed.rows));
+
+        await apiFetch("/api/reports", { method: "POST", body: formData });
+        uploaded++;
       } catch (err) {
         console.error(err);
-        toast(`Failed to import ${file.name}: ${err.message}`, true);
+        toast(`Failed to upload ${file.name}: ${err.message}`, true);
       }
     }
 
-    if (successCount > 0) {
-      // Sort units: aggregate first, then alphabetical
-      state.units.sort((a, b) => {
-        if (a.isAggregate !== b.isAggregate) return a.isAggregate ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
-      assignUnitColors();
-      applySmartDefaultSelection(newlyAddedIds);
-      await saveUnitsToDb();
-      populateFilterOptions();
-      renderAll();
-      toast(`Loaded ${successCount} unit report${successCount > 1 ? "s" : ""} successfully.`);
+    if (uploaded > 0) {
+      state.selectedUnitIds.clear();
+      await loadRetainedReports(false);
+      toast(`Saved & retained ${uploaded} Excel file${uploaded > 1 ? "s" : ""} in database.`);
     }
   }
 
-  async function detectLocalSamples() {
+  async function deleteRetainedReport(reportId, fileName) {
+    if (!confirm(`Permanently delete retained file "${fileName}" from the server database?`)) return;
     try {
-      const res = await fetch(encodeURI(LOCAL_SAMPLE_FILES[0]), { method: "HEAD" });
-      if (res.ok) {
-        dom.btnLoadSamples.classList.remove("hidden");
-        dom.btnLoadSamplesEmpty.classList.remove("hidden");
-      }
-    } catch (_) {
-      // Running via file:// or deployed without local DO Report folder
+      await apiFetch(`/api/reports/${reportId}`, { method: "DELETE" });
+      state.selectedUnitIds.delete(reportId);
+      await loadRetainedReports(false);
+      toast(`Deleted ${fileName}.`);
+    } catch (err) {
+      toast(err.message, true);
     }
-  }
-
-  async function loadLocalSamples() {
-    toast("Loading workspace DO Excel files...");
-    const fakeFiles = [];
-    for (const path of LOCAL_SAMPLE_FILES) {
-      try {
-        const res = await fetch(encodeURI(path));
-        if (!res.ok) continue;
-        const buf = await res.arrayBuffer();
-        const fileName = path.split("/").pop();
-        fakeFiles.push({
-          name: fileName,
-          arrayBuffer: async () => buf
-        });
-      } catch (err) {
-        console.warn("Could not fetch sample:", path, err);
-      }
-    }
-    if (!fakeFiles.length) {
-      toast("Could not load local DO Report files. Please drag and drop them instead.", true);
-      return;
-    }
-    state.selectedUnitIds.clear();
-    await ingestFiles(fakeFiles);
   }
 
   /* -------------------- Filtering -------------------- */
@@ -498,9 +454,7 @@
         !row.ITEM_NAME.toLowerCase().includes(q) &&
         !row.ITEM_CLASS_NAME.toLowerCase().includes(q) &&
         !row.NCGP_NAME.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
+      ) return false;
     }
     return true;
   }
@@ -510,54 +464,87 @@
     for (const unit of state.units) {
       if (!state.selectedUnitIds.has(unit.id)) continue;
       for (let i = 0; i < unit.rows.length; i++) {
-        const r = unit.rows[i];
-        if (matchesCommonFilters(r)) out.push(r);
+        if (matchesCommonFilters(unit.rows[i])) out.push(unit.rows[i]);
       }
     }
     return out;
   }
 
   function populateFilterOptions() {
-    const ncgps = new Set();
-    const companies = new Set();
-    const classes = new Set();
-    for (const unit of state.units) {
-      for (let i = 0; i < unit.rows.length; i++) {
-        const r = unit.rows[i];
-        ncgps.add(r.NCGP_NAME);
-        companies.add(r.ITEM_COMPANY);
-        classes.add(r.ITEM_CLASS_NAME);
+    const ncgps = new Set(), companies = new Set(), classes = new Set();
+    for (const u of state.units) {
+      for (let i = 0; i < u.rows.length; i++) {
+        ncgps.add(u.rows[i].NCGP_NAME);
+        companies.add(u.rows[i].ITEM_COMPANY);
+        classes.add(u.rows[i].ITEM_CLASS_NAME);
       }
     }
-
-    const fillSelect = (sel, values, allLabel, currentVal) => {
-      const sorted = Array.from(values).sort((a, b) => a.localeCompare(b));
-      sel.innerHTML = `<option value="ALL">${allLabel} (${sorted.length})</option>` +
+    const fill = (sel, vals, label, cur) => {
+      const sorted = Array.from(vals).sort((a, b) => a.localeCompare(b));
+      sel.innerHTML = `<option value="ALL">${label} (${sorted.length})</option>` +
         sorted.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("");
-      sel.value = values.has(currentVal) ? currentVal : "ALL";
+      sel.value = vals.has(cur) ? cur : "ALL";
     };
-
-    fillSelect(dom.filterNcgp, ncgps, "All Brands", state.filters.ncgp);
-    fillSelect(dom.filterCompany, companies, "All Companies", state.filters.company);
-    fillSelect(dom.filterClass, classes, "All Classes", state.filters.itemClass);
-    state.filters.ncgp = dom.filterNcgp.value;
-    state.filters.company = dom.filterCompany.value;
-    state.filters.itemClass = dom.filterClass.value;
+    fill($("filterNcgp"), ncgps, "All Brands", state.filters.ncgp);
+    fill($("filterCompany"), companies, "All Companies", state.filters.company);
+    fill($("filterClass"), classes, "All Classes", state.filters.itemClass);
+    state.filters.ncgp = $("filterNcgp").value;
+    state.filters.company = $("filterCompany").value;
+    state.filters.itemClass = $("filterClass").value;
   }
 
-  /* -------------------- Rendering -------------------- */
+  /* -------------------- View Switching & Rendering -------------------- */
+  function switchView(viewName) {
+    if (viewName === "admin" && !isAdmin()) viewName = "overview";
+    state.activeView = viewName;
+    const meta = VIEW_META[viewName] || VIEW_META.overview;
+    $("viewTitle").textContent = meta.title;
+    $("viewSubtitle").textContent = meta.subtitle;
+
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === viewName);
+    });
+    document.querySelectorAll(".view-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === `view-${viewName}`);
+    });
+
+    // Close mobile sidebar
+    $("sidebar").classList.remove("mobile-open");
+    $("sidebarBackdrop").classList.add("hidden");
+
+    updateLayoutVisibility();
+    if (viewName === "admin") loadAdminUsers();
+    if (viewName === "files") renderFilesLibrary();
+  }
+
+  function updateLayoutVisibility() {
+    const meta = VIEW_META[state.activeView] || VIEW_META.overview;
+    const hasData = state.units.length > 0;
+    $("analyticsChrome").classList.toggle("hidden", !(meta.isAnalytics && hasData));
+    $("emptyState").classList.toggle("hidden", !(meta.isAnalytics && !hasData));
+
+    // Hide analytics view panels if empty so dropzone is clean
+    if (meta.isAnalytics && !hasData) {
+      document.querySelectorAll(".view-panel").forEach((p) => p.classList.remove("active"));
+    } else {
+      document.querySelectorAll(".view-panel").forEach((p) => {
+        p.classList.toggle("active", p.id === `view-${state.activeView}`);
+      });
+    }
+  }
+
   function renderAll() {
     const hasData = state.units.length > 0;
-    dom.emptyState.classList.toggle("hidden", hasData);
-    dom.dashboard.classList.toggle("hidden", !hasData);
-    dom.datasetBadge.classList.toggle("hidden", !hasData);
-    dom.btnExportXlsx.disabled = !hasData;
-    dom.btnClearAll.disabled = !hasData;
+    const totalRows = state.units.reduce((acc, u) => acc + u.rows.length, 0);
+    $("navFileCount").textContent = String(state.units.length);
+    $("datasetBadge").classList.toggle("hidden", !hasData);
+    $("datasetBadge").textContent = `${state.units.length} unit${state.units.length === 1 ? "" : "s"} · ${fmtInt(totalRows)} rows`;
+    $("btnExportXlsx").disabled = !hasData;
+
+    updateLayoutVisibility();
+    renderFilesLibrary();
 
     if (!hasData) return;
-
-    const totalSkus = state.units.reduce((acc, u) => acc + u.rows.length, 0);
-    dom.datasetBadge.textContent = `${state.units.length} unit${state.units.length > 1 ? "s" : ""} · ${fmtInt(totalSkus)} rows`;
 
     renderUnitChips();
     const rows = getActiveFilteredRows();
@@ -572,21 +559,21 @@
   function renderUnitChips() {
     const selectedAgg = state.units.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
     const selectedSub = state.units.some((u) => !u.isAggregate && state.selectedUnitIds.has(u.id));
-    const hasBothTypes = state.units.some((u) => u.isAggregate) && state.units.some((u) => !u.isAggregate);
+    const hasBoth = state.units.some((u) => u.isAggregate) && state.units.some((u) => !u.isAggregate);
 
     if (selectedAgg && selectedSub) {
-      dom.doubleCountBanner.classList.remove("hidden");
-      dom.doubleCountBanner.querySelector("span").textContent =
+      $("doubleCountBanner").classList.remove("hidden");
+      $("doubleCountBanner").querySelector("span").textContent =
         "Consolidated unit (ALL.Net) is combined with sub-units — totals may double-count.";
-    } else if (hasBothTypes && selectedAgg) {
-      dom.doubleCountBanner.classList.remove("hidden");
-      dom.doubleCountBanner.querySelector("span").textContent =
+    } else if (hasBoth && selectedAgg) {
+      $("doubleCountBanner").classList.remove("hidden");
+      $("doubleCountBanner").querySelector("span").textContent =
         "Showing ALL.Net consolidated view. Click sub-units to inspect individual channels.";
     } else {
-      dom.doubleCountBanner.classList.add("hidden");
+      $("doubleCountBanner").classList.add("hidden");
     }
 
-    dom.unitChips.innerHTML = state.units
+    $("unitChips").innerHTML = state.units
       .map((u) => {
         const active = state.selectedUnitIds.has(u.id);
         const netClass = u.summary.NET_DO >= 0 ? "text-emerald" : "text-rose";
@@ -603,7 +590,6 @@
                 ${u.reportDate ? ` · ${escapeHtml(u.reportDate)}` : ""}
               </span>
             </div>
-            <button class="unit-remove" data-remove-id="${u.id}" title="Remove ${escapeHtml(u.name)}">&times;</button>
           </div>
         `;
       })
@@ -612,33 +598,33 @@
 
   function renderKpis(rows) {
     const s = computeSummary(rows);
-    dom.kpiGrossDo.textContent = fmtCompact(s.TOTAL_DO);
-    dom.kpiGrossDo.title = fmtNum(s.TOTAL_DO);
-    dom.kpiGrossQty.textContent = `Qty: ${fmtNum(s.TOTAL_DO_QTY, 2)}`;
+    $("kpiGrossDo").textContent = fmtCompact(s.TOTAL_DO);
+    $("kpiGrossDo").title = fmtNum(s.TOTAL_DO);
+    $("kpiGrossQty").textContent = `Qty: ${fmtNum(s.TOTAL_DO_QTY, 2)}`;
 
-    dom.kpiSr.textContent = fmtCompact(s.TOTAL_SR);
-    dom.kpiSr.title = fmtNum(s.TOTAL_SR);
-    dom.kpiSrSub.textContent = `${fmtPct(s.TOTAL_SR, s.TOTAL_DO)} of Gross · Qty ${fmtNum(s.TOTAL_SR_QTY, 2)}`;
+    $("kpiSr").textContent = fmtCompact(s.TOTAL_SR);
+    $("kpiSr").title = fmtNum(s.TOTAL_SR);
+    $("kpiSrSub").textContent = `${fmtPct(s.TOTAL_SR, s.TOTAL_DO)} of Gross · Qty ${fmtNum(s.TOTAL_SR_QTY, 2)}`;
 
-    dom.kpiDc.textContent = fmtCompact(s.TOTAL_DC);
-    dom.kpiDc.title = fmtNum(s.TOTAL_DC);
-    dom.kpiDcSub.textContent = `${fmtPct(s.TOTAL_DC, s.TOTAL_DO)} of Gross · Qty ${fmtNum(s.TOTAL_DC_QTY, 2)}`;
+    $("kpiDc").textContent = fmtCompact(s.TOTAL_DC);
+    $("kpiDc").title = fmtNum(s.TOTAL_DC);
+    $("kpiDcSub").textContent = `${fmtPct(s.TOTAL_DC, s.TOTAL_DO)} of Gross · Qty ${fmtNum(s.TOTAL_DC_QTY, 2)}`;
 
-    dom.kpiNetDo.textContent = fmtCompact(s.NET_DO);
-    dom.kpiNetDo.title = fmtNum(s.NET_DO);
-    dom.kpiNetDo.className = `kpi-value ${s.NET_DO >= 0 ? "text-emerald" : "text-rose"}`;
-    dom.kpiNetSub.textContent = `Net Qty: ${fmtNum(s.NET_QTY, 2)}`;
+    $("kpiNetDo").textContent = fmtCompact(s.NET_DO);
+    $("kpiNetDo").title = fmtNum(s.NET_DO);
+    $("kpiNetDo").className = `kpi-value ${s.NET_DO >= 0 ? "text-emerald" : "text-rose"}`;
+    $("kpiNetSub").textContent = `Net Qty: ${fmtNum(s.NET_QTY, 2)}`;
 
     const realization = s.TOTAL_DO ? (s.NET_DO / s.TOTAL_DO) * 100 : 0;
-    dom.kpiRealization.textContent = `${realization.toFixed(1)}%`;
-    dom.kpiRealization.className = `kpi-value ${realization >= 0 ? "text-emerald" : "text-rose"}`;
-    dom.kpiRealizationSub.textContent = `Avg Net DO/SKU: ${fmtNum(s.skus ? s.NET_DO / s.skus : 0, 2)}`;
+    $("kpiRealization").textContent = `${realization.toFixed(1)}%`;
+    $("kpiRealization").className = `kpi-value ${realization >= 0 ? "text-emerald" : "text-rose"}`;
+    $("kpiRealizationSub").textContent = `Avg Net DO/SKU: ${fmtNum(s.skus ? s.NET_DO / s.skus : 0, 2)}`;
 
-    dom.kpiRows.textContent = fmtInt(s.skus);
-    dom.kpiNegCount.textContent = `${fmtInt(s.negCount)} negative Net DO (${fmtPct(s.negCount, s.skus)})`;
+    $("kpiRows").textContent = fmtInt(s.skus);
+    $("kpiNegCount").textContent = `${fmtInt(s.negCount)} negative Net DO (${fmtPct(s.negCount, s.skus)})`;
 
     const activeNames = state.units.filter((u) => state.selectedUnitIds.has(u.id)).map((u) => u.name);
-    dom.badgeWaterfallScope.textContent = activeNames.length ? activeNames.join(" + ") : "No Unit Selected";
+    $("badgeWaterfallScope").textContent = activeNames.length ? activeNames.join(" + ") : "No Unit Selected";
   }
 
   /* -------------------- Charts -------------------- */
@@ -651,15 +637,13 @@
 
   function renderOverviewCharts(activeRows) {
     if (typeof Chart === "undefined") return;
-
     Chart.defaults.font.family = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
     Chart.defaults.color = "#475569";
 
-    // 1. Unit Comparison Grouped Bar (always shows ALL uploaded units with current non-unit filters)
-    const unitStats = state.units.map((u) => {
-      const filtered = u.rows.filter(matchesCommonFilters);
-      return { unit: u, sum: computeSummary(filtered) };
-    });
+    const unitStats = state.units.map((u) => ({
+      unit: u,
+      sum: computeSummary(u.rows.filter(matchesCommonFilters))
+    }));
 
     destroyChart("units");
     state.charts.units = new Chart($("chartUnits"), {
@@ -683,77 +667,45 @@
         maintainAspectRatio: false,
         plugins: {
           legend: { position: "bottom", labels: { boxWidth: 11, padding: 14 } },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}`
-            }
-          }
+          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}` } }
         },
         scales: {
-          y: {
-            ticks: { callback: (v) => fmtCompact(v) },
-            grid: { color: "#f1f5f9" }
-          },
+          y: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } },
           x: { grid: { display: false } }
         }
       }
     });
 
-    // 2. DO Waterfall / Bridge for active selection
     const activeSum = computeSummary(activeRows);
     destroyChart("waterfall");
     state.charts.waterfall = new Chart($("chartWaterfall"), {
       type: "bar",
       data: {
         labels: ["Gross DO", "Sales Return (-)", "Delivery / DC (-)", "Net Discount (-)", "Net DO"],
-        datasets: [
-          {
-            label: "Value",
-            data: [
-              activeSum.TOTAL_DO,
-              -activeSum.TOTAL_SR,
-              -activeSum.TOTAL_DC,
-              -activeSum.NET_DISC,
-              activeSum.NET_DO
-            ],
-            backgroundColor: [
-              "#2563eb",
-              "#f59e0b",
-              "#6366f1",
-              "#94a3b8",
-              activeSum.NET_DO >= 0 ? "#10b981" : "#ef4444"
-            ],
-            borderRadius: 6
-          }
-        ]
+        datasets: [{
+          label: "Value",
+          data: [activeSum.TOTAL_DO, -activeSum.TOTAL_SR, -activeSum.TOTAL_DC, -activeSum.NET_DISC, activeSum.NET_DO],
+          backgroundColor: ["#2563eb", "#f59e0b", "#6366f1", "#94a3b8", activeSum.NET_DO >= 0 ? "#10b981" : "#ef4444"],
+          borderRadius: 6
+        }]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
           legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => fmtNum(ctx.parsed.y)
-            }
-          }
+          tooltip: { callbacks: { label: (ctx) => fmtNum(ctx.parsed.y) } }
         },
         scales: {
-          y: {
-            ticks: { callback: (v) => fmtCompact(v) },
-            grid: { color: "#f1f5f9" }
-          },
+          y: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } },
           x: { grid: { display: false } }
         }
       }
     });
 
-    // 3. Top 12 NCGP Brand Groups
     const metric = state.ncgpChartMetric;
     const ncgpMap = new Map();
-    for (const r of activeRows) {
-      ncgpMap.set(r.NCGP_NAME, (ncgpMap.get(r.NCGP_NAME) || 0) + r[metric]);
-    }
+    for (const r of activeRows) ncgpMap.set(r.NCGP_NAME, (ncgpMap.get(r.NCGP_NAME) || 0) + r[metric]);
     const topNcgp = Array.from(ncgpMap.entries())
       .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
       .slice(0, 12)
@@ -764,14 +716,12 @@
       type: "bar",
       data: {
         labels: topNcgp.map((x) => x[0]),
-        datasets: [
-          {
-            label: metric.replace("_", " "),
-            data: topNcgp.map((x) => x[1]),
-            backgroundColor: topNcgp.map((x) => (x[1] >= 0 ? "#2563eb" : "#ef4444")),
-            borderRadius: 5
-          }
-        ]
+        datasets: [{
+          label: metric.replace("_", " "),
+          data: topNcgp.map((x) => x[1]),
+          backgroundColor: topNcgp.map((x) => (x[1] >= 0 ? "#2563eb" : "#ef4444")),
+          borderRadius: 5
+        }]
       },
       options: {
         indexAxis: "y",
@@ -781,39 +731,26 @@
           if (!elements.length) return;
           const label = topNcgp[elements[0].index][0];
           state.filters.ncgp = state.filters.ncgp === label ? "ALL" : label;
-          dom.filterNcgp.value = state.filters.ncgp;
+          $("filterNcgp").value = state.filters.ncgp;
           state.explorerPage = 1;
           renderAll();
         },
         plugins: {
           legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => `${fmtNum(ctx.parsed.x)} (click to filter)`
-            }
-          }
+          tooltip: { callbacks: { label: (ctx) => `${fmtNum(ctx.parsed.x)} (click to filter)` } }
         },
         scales: {
-          x: {
-            ticks: { callback: (v) => fmtCompact(v) },
-            grid: { color: "#f1f5f9" }
-          },
+          x: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } },
           y: { grid: { display: false } }
         }
       }
     });
 
-    // 4. Company Code Breakdown
     const compMap = new Map();
     for (const r of activeRows) {
-      let entry = compMap.get(r.ITEM_COMPANY);
-      if (!entry) {
-        entry = { gross: 0, net: 0, dc: 0 };
-        compMap.set(r.ITEM_COMPANY, entry);
-      }
-      entry.gross += r.TOTAL_DO;
-      entry.net += r.NET_DO;
-      entry.dc += r.TOTAL_DC;
+      let e = compMap.get(r.ITEM_COMPANY);
+      if (!e) { e = { gross: 0, net: 0, dc: 0 }; compMap.set(r.ITEM_COMPANY, e); }
+      e.gross += r.TOTAL_DO; e.net += r.NET_DO; e.dc += r.TOTAL_DC;
     }
     const compArr = Array.from(compMap.entries()).sort((a, b) => b[1].gross - a[1].gross);
 
@@ -838,127 +775,80 @@
         maintainAspectRatio: false,
         plugins: {
           legend: { position: "bottom", labels: { boxWidth: 11, padding: 14 } },
-          tooltip: {
-            callbacks: {
-              label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}`
-            }
-          }
+          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}` } }
         },
         scales: {
-          y: {
-            ticks: { callback: (v) => fmtCompact(v) },
-            grid: { color: "#f1f5f9" }
-          },
+          y: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } },
           x: { grid: { display: false } }
         }
       }
     });
   }
 
-  /* -------------------- Top Leaderboards -------------------- */
   function renderTopTables(rows) {
-    // Aggregate by ITEM_ID in case multiple sub-units are selected
     const byItem = new Map();
     for (const r of rows) {
       let item = byItem.get(r.ITEM_ID);
       if (!item) {
-        item = {
-          ITEM_ID: r.ITEM_ID,
-          ITEM_NAME: r.ITEM_NAME,
-          NCGP_NAME: r.NCGP_NAME,
-          TOTAL_DO: 0,
-          TOTAL_SR: 0,
-          TOTAL_DC: 0,
-          NET_DO: 0,
-          NET_QTY: 0
-        };
+        item = { ITEM_ID: r.ITEM_ID, ITEM_NAME: r.ITEM_NAME, NCGP_NAME: r.NCGP_NAME, TOTAL_DO: 0, TOTAL_SR: 0, TOTAL_DC: 0, NET_DO: 0, NET_QTY: 0 };
         byItem.set(r.ITEM_ID, item);
       }
-      item.TOTAL_DO += r.TOTAL_DO;
-      item.TOTAL_SR += r.TOTAL_SR;
-      item.TOTAL_DC += r.TOTAL_DC;
-      item.NET_DO += r.NET_DO;
-      item.NET_QTY += r.NET_QTY;
+      item.TOTAL_DO += r.TOTAL_DO; item.TOTAL_SR += r.TOTAL_SR; item.TOTAL_DC += r.TOTAL_DC;
+      item.NET_DO += r.NET_DO; item.NET_QTY += r.NET_QTY;
     }
-
     const items = Array.from(byItem.values());
     const topPos = items.filter((x) => x.NET_DO > 0).sort((a, b) => b.NET_DO - a.NET_DO).slice(0, 10);
     const topNeg = items.filter((x) => x.NET_DO < 0).sort((a, b) => a.NET_DO - b.NET_DO).slice(0, 10);
 
-    dom.tableTopPos.querySelector("tbody").innerHTML = topPos.length
-      ? topPos
-          .map(
-            (r) => `
-        <tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}">
-          <td class="item-cell">
-            <span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span>
-            <span class="item-code">${escapeHtml(r.ITEM_ID)}</span>
-          </td>
-          <td>${escapeHtml(r.NCGP_NAME)}</td>
-          <td class="num">${fmtNum(r.TOTAL_DO)}</td>
-          <td class="num"><span class="pill-pos">${fmtNum(r.NET_DO)}</span></td>
-          <td class="num">${fmtNum(r.NET_QTY, 2)}</td>
-        </tr>`
-          )
-          .join("")
+    $("tableTopPos").querySelector("tbody").innerHTML = topPos.length
+      ? topPos.map((r) => `
+          <tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}">
+            <td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td>
+            <td>${escapeHtml(r.NCGP_NAME)}</td>
+            <td class="num">${fmtNum(r.TOTAL_DO)}</td>
+            <td class="num"><span class="pill-pos">${fmtNum(r.NET_DO)}</span></td>
+            <td class="num">${fmtNum(r.NET_QTY, 2)}</td>
+          </tr>`).join("")
       : `<tr><td colspan="5" class="hint-text">No positive Net DO items in current filter.</td></tr>`;
 
-    dom.tableTopNeg.querySelector("tbody").innerHTML = topNeg.length
-      ? topNeg
-          .map(
-            (r) => `
-        <tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}">
-          <td class="item-cell">
-            <span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span>
-            <span class="item-code">${escapeHtml(r.ITEM_ID)}</span>
-          </td>
-          <td>${escapeHtml(r.NCGP_NAME)}</td>
-          <td class="num">${fmtNum(r.TOTAL_DO)}</td>
-          <td class="num">${fmtNum(r.TOTAL_DC + r.TOTAL_SR)}</td>
-          <td class="num"><span class="pill-neg">${fmtNum(r.NET_DO)}</span></td>
-        </tr>`
-          )
-          .join("")
+    $("tableTopNeg").querySelector("tbody").innerHTML = topNeg.length
+      ? topNeg.map((r) => `
+          <tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}">
+            <td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td>
+            <td>${escapeHtml(r.NCGP_NAME)}</td>
+            <td class="num">${fmtNum(r.TOTAL_DO)}</td>
+            <td class="num">${fmtNum(r.TOTAL_DC + r.TOTAL_SR)}</td>
+            <td class="num"><span class="pill-neg">${fmtNum(r.NET_DO)}</span></td>
+          </tr>`).join("")
       : `<tr><td colspan="5" class="hint-text">No negative Net DO items in current filter.</td></tr>`;
   }
 
-  /* -------------------- Tab 2: Unit Comparison -------------------- */
+  /* -------------------- View 2: Unit Comparison -------------------- */
   function renderComparisonTab() {
     const unitSummaries = state.units.map((u) => ({
       unit: u,
       sum: computeSummary(u.rows.filter(matchesCommonFilters))
     }));
-
     const agg = unitSummaries.find((x) => x.unit.isAggregate);
     const subs = unitSummaries.filter((x) => !x.unit.isAggregate);
 
-    let summaryRowsHtml = unitSummaries
-      .map(({ unit, sum }) => {
-        const netCls = sum.NET_DO >= 0 ? "pill-pos" : "pill-neg";
-        return `
-          <tr>
-            <td>
-              <span class="unit-mini-badge">
-                <span class="unit-dot" style="background:${unit.color}"></span>
-                ${escapeHtml(unit.name)}
-              </span>
-              ${unit.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}
-            </td>
-            <td class="hint-text">${escapeHtml([unit.sheetName, unit.reportDate].filter(Boolean).join(" · ") || "—")}</td>
-            <td class="num">${fmtInt(sum.skus)}</td>
-            <td class="num">${fmtNum(sum.TOTAL_DO)}</td>
-            <td class="num">${fmtNum(sum.TOTAL_SR)}</td>
-            <td class="num">${fmtPct(sum.TOTAL_SR, sum.TOTAL_DO)}</td>
-            <td class="num">${fmtNum(sum.TOTAL_DC)}</td>
-            <td class="num">${fmtPct(sum.TOTAL_DC, sum.TOTAL_DO)}</td>
-            <td class="num"><span class="${netCls}">${fmtNum(sum.NET_DO)}</span></td>
-            <td class="num">${fmtNum(sum.NET_QTY, 2)}</td>
-          </tr>
-        `;
-      })
-      .join("");
+    let html = unitSummaries.map(({ unit, sum }) => `
+      <tr>
+        <td>
+          <span class="unit-mini-badge"><span class="unit-dot" style="background:${unit.color}"></span>${escapeHtml(unit.name)}</span>
+          ${unit.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}
+        </td>
+        <td class="hint-text">${escapeHtml([unit.sheetName, unit.reportDate].filter(Boolean).join(" · ") || "—")}</td>
+        <td class="num">${fmtInt(sum.skus)}</td>
+        <td class="num">${fmtNum(sum.TOTAL_DO)}</td>
+        <td class="num">${fmtNum(sum.TOTAL_SR)}</td>
+        <td class="num">${fmtPct(sum.TOTAL_SR, sum.TOTAL_DO)}</td>
+        <td class="num">${fmtNum(sum.TOTAL_DC)}</td>
+        <td class="num">${fmtPct(sum.TOTAL_DC, sum.TOTAL_DO)}</td>
+        <td class="num"><span class="${sum.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtNum(sum.NET_DO)}</span></td>
+        <td class="num">${fmtNum(sum.NET_QTY, 2)}</td>
+      </tr>`).join("");
 
-    // If ALL.Net + sub-units exist, append "Sub-units Combined" and "Other / Unlisted Units Gap"
     if (agg && subs.length > 0) {
       const subTot = {
         skus: subs.reduce((a, b) => a + b.sum.skus, 0),
@@ -975,10 +865,9 @@
         NET_DO: agg.sum.NET_DO - subTot.NET_DO,
         NET_QTY: agg.sum.NET_QTY - subTot.NET_QTY
       };
-      summaryRowsHtml += `
+      html += `
         <tr class="row-total">
-          <td>Uploaded Sub-Units Combined (${subs.length})</td>
-          <td>—</td>
+          <td>Uploaded Sub-Units Combined (${subs.length})</td><td>—</td>
           <td class="num">${fmtInt(subTot.skus)}</td>
           <td class="num">${fmtNum(subTot.TOTAL_DO)}</td>
           <td class="num">${fmtNum(subTot.TOTAL_SR)}</td>
@@ -989,8 +878,7 @@
           <td class="num">${fmtNum(subTot.NET_QTY, 2)}</td>
         </tr>
         <tr>
-          <td><strong>Other Units Gap</strong> <span class="hint-text">(${escapeHtml(agg.unit.name)} − Sub-Units)</span></td>
-          <td>—</td>
+          <td><strong>Other Units Gap</strong> <span class="hint-text">(${escapeHtml(agg.unit.name)} − Sub-Units)</span></td><td>—</td>
           <td class="num">—</td>
           <td class="num">${fmtNum(gap.TOTAL_DO)}</td>
           <td class="num">${fmtNum(gap.TOTAL_SR)}</td>
@@ -999,139 +887,90 @@
           <td class="num">${fmtPct(gap.TOTAL_DC, gap.TOTAL_DO)}</td>
           <td class="num"><strong>${fmtNum(gap.NET_DO)}</strong></td>
           <td class="num">${fmtNum(gap.NET_QTY, 2)}</td>
-        </tr>
-      `;
-      dom.allGapNote.classList.remove("hidden");
-      dom.allGapNote.innerHTML = `<strong>Reconciliation insight:</strong> Uploaded sub-units (${subs.map((s) => escapeHtml(s.unit.name)).join(" + ")}) account for <strong>${fmtPct(subTot.TOTAL_DO, agg.sum.TOTAL_DO)}</strong> of ${escapeHtml(agg.unit.name)}'s Gross DO. The remaining <strong>${fmtNum(gap.TOTAL_DO)}</strong> Gross DO (<strong>${fmtNum(gap.NET_DO)}</strong> Net DO) comes from other channels/units not yet uploaded (e.g., Export / Corporate Sales).`;
+        </tr>`;
+      $("allGapNote").classList.remove("hidden");
+      $("allGapNote").innerHTML = `<strong>Reconciliation insight:</strong> Uploaded sub-units (${subs.map((s) => escapeHtml(s.unit.name)).join(" + ")}) account for <strong>${fmtPct(subTot.TOTAL_DO, agg.sum.TOTAL_DO)}</strong> of ${escapeHtml(agg.unit.name)}'s Gross DO. The remaining <strong>${fmtNum(gap.TOTAL_DO)}</strong> Gross DO (<strong>${fmtNum(gap.NET_DO)}</strong> Net DO) comes from other units not yet uploaded.`;
     } else {
-      dom.allGapNote.classList.add("hidden");
+      $("allGapNote").classList.add("hidden");
     }
+    $("tableUnitSummary").querySelector("tbody").innerHTML = html;
 
-    dom.tableUnitSummary.querySelector("tbody").innerHTML = summaryRowsHtml;
-
-    // Cross-unit pivot matrix
     const groupBy = state.compareGroupBy;
     const metric = state.compareMetric;
-    const matrix = new Map(); // key -> { label, subLabel, vals: { [unitId]: number } }
-
+    const matrix = new Map();
     for (const u of state.units) {
-      const filtered = u.rows.filter(matchesCommonFilters);
-      for (const r of filtered) {
+      for (const r of u.rows.filter(matchesCommonFilters)) {
         const key = r[groupBy];
         let entry = matrix.get(key);
         if (!entry) {
-          entry = {
-            key,
-            label: groupBy === "ITEM_ID" ? r.ITEM_NAME : key,
-            subLabel: groupBy === "ITEM_ID" ? `${r.ITEM_ID} · ${r.NCGP_NAME}` : "",
-            vals: {}
-          };
+          entry = { key, label: groupBy === "ITEM_ID" ? r.ITEM_NAME : key, subLabel: groupBy === "ITEM_ID" ? `${r.ITEM_ID} · ${r.NCGP_NAME}` : "", vals: {} };
           matrix.set(key, entry);
         }
         entry.vals[u.id] = (entry.vals[u.id] || 0) + r[metric];
       }
     }
-
     const showGapCol = Boolean(agg && subs.length > 0);
     const sortUnitId = agg ? agg.unit.id : state.units[0]?.id;
     const rowsArr = Array.from(matrix.values())
       .sort((a, b) => Math.abs(b.vals[sortUnitId] || 0) - Math.abs(a.vals[sortUnitId] || 0))
       .slice(0, 100);
 
-    dom.tableCrossUnit.querySelector("thead").innerHTML = `
+    $("tableCrossUnit").querySelector("thead").innerHTML = `
       <tr>
         <th>${groupBy === "NCGP_NAME" ? "NCGP / Brand" : groupBy === "ITEM_COMPANY" ? "Company" : groupBy === "ITEM_CLASS_NAME" ? "Item Class" : "Item"}</th>
         ${state.units.map((u) => `<th class="num">${escapeHtml(u.name)}</th>`).join("")}
         ${showGapCol ? `<th class="num">Other Units Gap</th>` : ""}
-      </tr>
-    `;
+      </tr>`;
 
-    dom.tableCrossUnit.querySelector("tbody").innerHTML = rowsArr.length
-      ? rowsArr
-          .map((row) => {
-            let gapHtml = "";
-            if (showGapCol) {
-              const aggVal = row.vals[agg.unit.id] || 0;
-              const subSum = subs.reduce((acc, s) => acc + (row.vals[s.unit.id] || 0), 0);
-              const gVal = aggVal - subSum;
-              gapHtml = `<td class="num ${gVal < 0 ? "text-rose" : ""}">${fmtNum(gVal)}</td>`;
-            }
-            return `
-              <tr>
-                <td class="item-cell">
-                  <span class="item-title" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span>
-                  ${row.subLabel ? `<span class="item-code">${escapeHtml(row.subLabel)}</span>` : ""}
-                </td>
-                ${state.units
-                  .map((u) => {
-                    const v = row.vals[u.id] || 0;
-                    const cls = v < 0 ? "text-rose" : v > 0 ? "" : "hint-text";
-                    return `<td class="num ${cls}">${v === 0 ? "—" : fmtNum(v)}</td>`;
-                  })
-                  .join("")}
-                ${gapHtml}
-              </tr>
-            `;
-          })
-          .join("")
+    $("tableCrossUnit").querySelector("tbody").innerHTML = rowsArr.length
+      ? rowsArr.map((row) => {
+          let gapHtml = "";
+          if (showGapCol) {
+            const gVal = (row.vals[agg.unit.id] || 0) - subs.reduce((acc, s) => acc + (row.vals[s.unit.id] || 0), 0);
+            gapHtml = `<td class="num ${gVal < 0 ? "text-rose" : ""}">${fmtNum(gVal)}</td>`;
+          }
+          return `
+            <tr>
+              <td class="item-cell"><span class="item-title" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span>${row.subLabel ? `<span class="item-code">${escapeHtml(row.subLabel)}</span>` : ""}</td>
+              ${state.units.map((u) => {
+                const v = row.vals[u.id] || 0;
+                return `<td class="num ${v < 0 ? "text-rose" : v === 0 ? "hint-text" : ""}">${v === 0 ? "—" : fmtNum(v)}</td>`;
+              }).join("")}
+              ${gapHtml}
+            </tr>`;
+        }).join("")
       : `<tr><td colspan="${state.units.length + 2}" class="hint-text">No matching records.</td></tr>`;
   }
 
-  /* -------------------- Tab 3: Brand & Class Pivot -------------------- */
+  /* -------------------- View 3: Brand & Class Pivot -------------------- */
   function renderPivotTab(rows) {
-    const groupField = state.pivotGroup;
     const map = new Map();
     for (const r of rows) {
-      const key = r[groupField];
+      const key = r[state.pivotGroup];
       let g = map.get(key);
       if (!g) {
-        g = {
-          key,
-          skus: 0,
-          TOTAL_DO: 0,
-          TOTAL_DO_QTY: 0,
-          TOTAL_SR: 0,
-          TOTAL_DC: 0,
-          NET_DO: 0,
-          NET_QTY: 0
-        };
+        g = { key, skus: 0, TOTAL_DO: 0, TOTAL_DO_QTY: 0, TOTAL_SR: 0, TOTAL_DC: 0, NET_DO: 0, NET_QTY: 0 };
         map.set(key, g);
       }
-      g.skus++;
-      g.TOTAL_DO += r.TOTAL_DO;
-      g.TOTAL_DO_QTY += r.TOTAL_DO_QTY;
-      g.TOTAL_SR += r.TOTAL_SR;
-      g.TOTAL_DC += r.TOTAL_DC;
-      g.NET_DO += r.NET_DO;
-      g.NET_QTY += r.NET_QTY;
+      g.skus++; g.TOTAL_DO += r.TOTAL_DO; g.TOTAL_DO_QTY += r.TOTAL_DO_QTY;
+      g.TOTAL_SR += r.TOTAL_SR; g.TOTAL_DC += r.TOTAL_DC; g.NET_DO += r.NET_DO; g.NET_QTY += r.NET_QTY;
     }
-
     const list = Array.from(map.values()).map((g) => ({
       ...g,
       srPct: g.TOTAL_DO ? (g.TOTAL_SR / g.TOTAL_DO) * 100 : 0,
       dcPct: g.TOTAL_DO ? (g.TOTAL_DC / g.TOTAL_DO) * 100 : 0
     }));
-
     const { col, dir } = state.pivotSort;
     list.sort((a, b) => {
-      const av = a[col];
-      const bv = b[col];
-      const cmp = typeof av === "string" ? av.localeCompare(bv) : av - bv;
+      const cmp = typeof a[col] === "string" ? a[col].localeCompare(b[col]) : a[col] - b[col];
       return dir === "asc" ? cmp : -cmp;
     });
-
-    // Update header sort indicators
-    dom.tablePivot.querySelectorAll("thead th[data-sort]").forEach((th) => {
+    $("tablePivot").querySelectorAll("thead th[data-sort]").forEach((th) => {
       th.classList.remove("sorted-asc", "sorted-desc");
-      if (th.dataset.sort === col) {
-        th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc");
-      }
+      if (th.dataset.sort === col) th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc");
     });
-
-    dom.tablePivot.querySelector("tbody").innerHTML = list.length
-      ? list
-          .map(
-            (g) => `
+    $("tablePivot").querySelector("tbody").innerHTML = list.length
+      ? list.map((g) => `
           <tr class="clickable" data-pivot-key="${escapeHtml(g.key)}">
             <td><strong>${escapeHtml(g.key)}</strong></td>
             <td class="num">${fmtInt(g.skus)}</td>
@@ -1143,58 +982,41 @@
             <td class="num">${g.dcPct.toFixed(1)}%</td>
             <td class="num"><span class="${g.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtNum(g.NET_DO)}</span></td>
             <td class="num">${fmtNum(g.NET_QTY, 2)}</td>
-          </tr>
-        `
-          )
-          .join("")
+          </tr>`).join("")
       : `<tr><td colspan="10" class="hint-text">No groups match the current filters.</td></tr>`;
   }
 
-  /* -------------------- Tab 4: Item Explorer -------------------- */
+  /* -------------------- View 4: Item Explorer -------------------- */
   function renderExplorerTab(rows) {
     const { col, dir } = state.explorerSort;
     const sorted = rows.slice().sort((a, b) => {
-      const av = a[col];
-      const bv = b[col];
-      const cmp = typeof av === "string" ? av.localeCompare(bv) : av - bv;
+      const cmp = typeof a[col] === "string" ? a[col].localeCompare(b[col]) : a[col] - b[col];
       return dir === "asc" ? cmp : -cmp;
     });
-
     const pageSize = state.explorerPageSize;
     const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
     if (state.explorerPage > totalPages) state.explorerPage = totalPages;
     if (state.explorerPage < 1) state.explorerPage = 1;
-
     const start = (state.explorerPage - 1) * pageSize;
     const pageRows = sorted.slice(start, start + pageSize);
 
-    dom.explorerMeta.textContent = sorted.length
+    $("explorerMeta").textContent = sorted.length
       ? `Showing ${fmtInt(start + 1)}–${fmtInt(Math.min(start + pageSize, sorted.length))} of ${fmtInt(sorted.length)} filtered items`
       : "Showing 0 items";
-    dom.pageInfo.textContent = `Page ${state.explorerPage} of ${totalPages}`;
-    dom.btnPrevPage.disabled = state.explorerPage <= 1;
-    dom.btnNextPage.disabled = state.explorerPage >= totalPages;
+    $("pageInfo").textContent = `Page ${state.explorerPage} of ${totalPages}`;
+    $("btnPrevPage").disabled = state.explorerPage <= 1;
+    $("btnNextPage").disabled = state.explorerPage >= totalPages;
 
-    dom.tableExplorer.querySelectorAll("thead th[data-sort]").forEach((th) => {
+    $("tableExplorer").querySelectorAll("thead th[data-sort]").forEach((th) => {
       th.classList.remove("sorted-asc", "sorted-desc");
-      if (th.dataset.sort === col) {
-        th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc");
-      }
+      if (th.dataset.sort === col) th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc");
     });
 
     const colorByUnit = new Map(state.units.map((u) => [u.name, u.color]));
-
-    dom.tableExplorer.querySelector("tbody").innerHTML = pageRows.length
-      ? pageRows
-          .map(
-            (r) => `
+    $("tableExplorer").querySelector("tbody").innerHTML = pageRows.length
+      ? pageRows.map((r) => `
           <tr>
-            <td>
-              <span class="unit-mini-badge">
-                <span class="unit-dot" style="background:${colorByUnit.get(r.unit) || "#64748b"}"></span>
-                ${escapeHtml(r.unit)}
-              </span>
-            </td>
+            <td><span class="unit-mini-badge"><span class="unit-dot" style="background:${colorByUnit.get(r.unit) || "#64748b"}"></span>${escapeHtml(r.unit)}</span></td>
             <td><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td>
             <td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span></td>
             <td>${escapeHtml(r.NCGP_NAME)}</td>
@@ -1205,39 +1027,112 @@
             <td class="num">${fmtNum(r.TOTAL_DC)}</td>
             <td class="num"><span class="${r.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtNum(r.NET_DO)}</span></td>
             <td class="num">${fmtNum(r.NET_QTY, 2)}</td>
-          </tr>
-        `
-          )
-          .join("")
+          </tr>`).join("")
       : `<tr><td colspan="11" class="hint-text">No items match the current filters.</td></tr>`;
+  }
+
+  /* -------------------- View 5: Retained Excel Files Library -------------------- */
+  function renderFilesLibrary() {
+    const count = state.units.length;
+    const totalSize = state.units.reduce((a, u) => a + (u.fileSize || 0), 0);
+    $("filesLibraryMeta").textContent = `${count} Excel file${count === 1 ? "" : "s"} retained (${fmtBytes(totalSize)} total stored in database)`;
+
+    $("tableRetainedFiles").querySelector("tbody").innerHTML = count
+      ? state.units.map((u) => {
+          const canDel = isAdmin() || (state.user && u.uploadedBy === state.user.id);
+          return `
+            <tr>
+              <td>
+                <span class="unit-mini-badge"><span class="unit-dot" style="background:${u.color}"></span>${escapeHtml(u.name)}</span>
+                ${u.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}
+              </td>
+              <td><strong>${escapeHtml(u.fileName)}</strong></td>
+              <td class="hint-text">${escapeHtml([u.sheetName, u.reportDate].filter(Boolean).join(" · ") || "—")}</td>
+              <td class="num">${fmtInt(u.summary.skus)}</td>
+              <td class="num"><span class="${u.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtCompact(u.summary.NET_DO)}</span></td>
+              <td class="num">${fmtBytes(u.fileSize)}</td>
+              <td class="hint-text">${escapeHtml(u.uploadedByEmail || "—")}</td>
+              <td class="hint-text">${escapeHtml(fmtDateTime(u.uploadedAt))}</td>
+              <td class="num">
+                <div class="inline-controls" style="justify-content:flex-end;">
+                  <a class="btn btn-secondary btn-sm" href="/api/reports/${u.id}/download">Download</a>
+                  ${canDel ? `<button class="btn btn-danger-outline btn-sm" data-delete-report="${u.id}" data-file-name="${escapeHtml(u.fileName)}">Delete</button>` : ""}
+                </div>
+              </td>
+            </tr>`;
+        }).join("")
+      : `<tr><td colspan="9" class="hint-text">No Excel files uploaded yet. Upload your unit DO reports above to retain them permanently.</td></tr>`;
+  }
+
+  /* -------------------- View 6: Super Admin User Management -------------------- */
+  async function loadAdminUsers() {
+    if (!isAdmin()) return;
+    try {
+      const data = await apiFetch("/api/admin/users");
+      state.users = data.users || [];
+      renderAdminUsers();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  function renderAdminUsers() {
+    const users = state.users;
+    $("adminTotalUsers").textContent = fmtInt(users.length);
+    $("adminActiveUsers").textContent = fmtInt(users.filter((u) => u.isActive).length);
+    $("adminPowerUsers").textContent = fmtInt(users.filter((u) => ["super_admin", "admin"].includes(u.role)).length);
+
+    const isSuper = state.user && state.user.role === "super_admin";
+
+    $("tableUsers").querySelector("tbody").innerHTML = users.map((u) => {
+      const isSelf = state.user && u.id === state.user.id;
+      const isPrimarySuper = u.email.toLowerCase() === "rfl1125@rflgroupbd.com";
+      const locked = isPrimarySuper || (u.role === "super_admin" && !isSuper);
+
+      return `
+        <tr>
+          <td>
+            <div class="item-title">${escapeHtml(u.fullName)} ${isSelf ? '<span class="unit-tag">You</span>' : ""}</div>
+            <div class="item-code">${escapeHtml(u.email)}</div>
+          </td>
+          <td>
+            ${locked ? `<span class="role-badge role-${u.role}">${ROLE_LABELS[u.role]}</span>` : `
+              <select class="mini-select" data-user-role="${u.id}">
+                ${isSuper ? `<option value="super_admin" ${u.role === "super_admin" ? "selected" : ""}>Super Admin</option>` : ""}
+                <option value="admin" ${u.role === "admin" ? "selected" : ""}>Admin</option>
+                <option value="analyst" ${u.role === "analyst" ? "selected" : ""}>Analyst</option>
+                <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>Viewer</option>
+              </select>`}
+          </td>
+          <td>
+            <span class="${u.isActive ? "pill-pos" : "pill-neg"}">${u.isActive ? "Active" : "Disabled"}</span>
+          </td>
+          <td class="num">${fmtInt(u.uploadCount)}</td>
+          <td class="hint-text">${escapeHtml(fmtDateTime(u.lastLoginAt))}</td>
+          <td class="num">
+            <div class="inline-controls" style="justify-content:flex-end;">
+              ${!locked && !isSelf ? `<button class="btn btn-secondary btn-sm" data-toggle-active="${u.id}" data-next-active="${!u.isActive}">${u.isActive ? "Disable" : "Activate"}</button>` : ""}
+              ${!locked || isSelf ? `<button class="btn btn-secondary btn-sm" data-reset-pw="${u.id}" data-user-email="${escapeHtml(u.email)}">Reset PW</button>` : ""}
+              ${isSuper && !isPrimarySuper && !isSelf ? `<button class="btn btn-danger-outline btn-sm" data-delete-user="${u.id}" data-user-email="${escapeHtml(u.email)}">Delete</button>` : ""}
+            </div>
+          </td>
+        </tr>`;
+    }).join("");
   }
 
   /* -------------------- Export -------------------- */
   function exportFiltered(format = "xlsx") {
     const rows = getActiveFilteredRows();
-    if (!rows.length) {
-      toast("Nothing to export for the current filters.", true);
-      return;
-    }
+    if (!rows.length) { toast("Nothing to export for current filters.", true); return; }
 
     const exportData = rows.map((r) => ({
-      UNIT: r.unit,
-      ITEM_ID: r.ITEM_ID,
-      ITEM_NAME: r.ITEM_NAME,
-      ITEM_CLASS_NAME: r.ITEM_CLASS_NAME,
-      ITEM_CLASS_ID: r.ITEM_CLASS_ID,
-      NCGP_NAME: r.NCGP_NAME,
-      ITEM_COMPANY: r.ITEM_COMPANY,
-      TOTAL_DO: r.TOTAL_DO,
-      TOTAL_DO_QTY: r.TOTAL_DO_QTY,
-      TOTAL_SR: r.TOTAL_SR,
-      TOTAL_SR_QTY: r.TOTAL_SR_QTY,
-      TOTAL_DC: r.TOTAL_DC,
-      TOTAL_DC_QTY: r.TOTAL_DC_QTY,
-      DO: r.DO,
-      NET_QTY: r.NET_QTY,
-      NET_DISC: r.NET_DISC,
-      NET_DO: r.NET_DO
+      UNIT: r.unit, ITEM_ID: r.ITEM_ID, ITEM_NAME: r.ITEM_NAME,
+      ITEM_CLASS_NAME: r.ITEM_CLASS_NAME, ITEM_CLASS_ID: r.ITEM_CLASS_ID,
+      NCGP_NAME: r.NCGP_NAME, ITEM_COMPANY: r.ITEM_COMPANY,
+      TOTAL_DO: r.TOTAL_DO, TOTAL_DO_QTY: r.TOTAL_DO_QTY,
+      TOTAL_SR: r.TOTAL_SR, TOTAL_SR_QTY: r.TOTAL_SR_QTY,
+      TOTAL_DC: r.TOTAL_DC, TOTAL_DC_QTY: r.TOTAL_DC_QTY,
+      DO: r.DO, NET_QTY: r.NET_QTY, NET_DISC: r.NET_DISC, NET_DO: r.NET_DO
     }));
 
     const stamp = new Date().toISOString().slice(0, 10);
@@ -1249,142 +1144,194 @@
       toast(`Exported ${fmtInt(rows.length)} rows to Excel.`);
     } else {
       const headers = Object.keys(exportData[0]);
-      const csvLines = [
+      const csv = [
         headers.join(","),
-        ...exportData.map((row) =>
-          headers
-            .map((h) => {
-              const v = String(row[h] ?? "");
-              return /[,"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-            })
-            .join(",")
-        )
-      ];
-      const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+        ...exportData.map((row) => headers.map((h) => {
+          const v = String(row[h] ?? "");
+          return /[,"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+        }).join(","))
+      ].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url;
-      a.download = `DO_Analysis_Export_${stamp}.csv`;
-      a.click();
+      a.href = url; a.download = `DO_Analysis_Export_${stamp}.csv`; a.click();
       URL.revokeObjectURL(url);
       toast(`Exported ${fmtInt(rows.length)} rows to CSV.`);
     }
   }
 
-  /* -------------------- Tab Switching -------------------- */
-  function switchTab(tabName) {
-    state.activeTab = tabName;
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      const active = btn.dataset.tab === tabName;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", String(active));
-    });
-    document.querySelectorAll(".tab-panel").forEach((panel) => {
-      panel.classList.toggle("active", panel.id === `tab-${tabName}`);
-    });
-  }
+  /* -------------------- Modal Helpers -------------------- */
+  function openModal(id) { $(id).classList.remove("hidden"); }
+  function closeModal(id) { $(id).classList.add("hidden"); }
 
   /* -------------------- Event Wiring -------------------- */
   function bindEvents() {
-    // File upload
-    dom.fileInput.addEventListener("change", (e) => {
-      ingestFiles(e.target.files);
+    // Auth Tabs & Forms
+    $("authTabLogin").addEventListener("click", () => setAuthMode("login"));
+    $("authTabRegister").addEventListener("click", () => setAuthMode("register"));
+
+    $("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("authError").classList.add("hidden");
+      const btn = $("btnLoginSubmit");
+      btn.disabled = true; btn.textContent = "Signing in...";
+      try {
+        const data = await apiFetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: $("loginEmail").value.trim(),
+            password: $("loginPassword").value
+          })
+        });
+        $("loginPassword").value = "";
+        enterApp(data.user);
+      } catch (err) {
+        showAuthError(err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "Sign In";
+      }
+    });
+
+    $("registerForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("authError").classList.add("hidden");
+      const pw = $("regPassword").value;
+      if (pw !== $("regPasswordConfirm").value) {
+        showAuthError("Passwords do not match.");
+        return;
+      }
+      const btn = $("btnRegSubmit");
+      btn.disabled = true; btn.textContent = "Creating account...";
+      try {
+        const data = await apiFetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fullName: $("regName").value.trim(),
+            email: $("regEmail").value.trim(),
+            password: pw
+          })
+        });
+        $("regPassword").value = ""; $("regPasswordConfirm").value = "";
+        enterApp(data.user);
+        toast("Account created and signed in!");
+      } catch (err) {
+        showAuthError(err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "Create Account";
+      }
+    });
+
+    // Sidebar Navigation & Collapse
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+    $("btnCollapseSidebar").addEventListener("click", () => {
+      $("sidebar").classList.toggle("collapsed");
+    });
+    $("btnMobileMenu").addEventListener("click", () => {
+      $("sidebar").classList.add("mobile-open");
+      $("sidebarBackdrop").classList.remove("hidden");
+    });
+    $("sidebarBackdrop").addEventListener("click", () => {
+      $("sidebar").classList.remove("mobile-open");
+      $("sidebarBackdrop").classList.add("hidden");
+    });
+
+    // Logout & Change Password
+    $("btnLogout").addEventListener("click", async () => {
+      await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+      state.units = [];
+      state.selectedUnitIds.clear();
+      showAuthScreen("login");
+      toast("Signed out.");
+    });
+
+    $("btnOpenPasswordModal").addEventListener("click", () => {
+      $("formChangePassword").reset();
+      openModal("modalPassword");
+    });
+
+    $("formChangePassword").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await apiFetch("/api/auth/change-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            currentPassword: $("curPw").value,
+            newPassword: $("newPw").value
+          })
+        });
+        closeModal("modalPassword");
+        toast("Password updated successfully.");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    // Close modal buttons
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+
+    // File uploads
+    $("fileInput").addEventListener("change", (e) => {
+      ingestAndUploadFiles(e.target.files);
       e.target.value = "";
     });
 
-    // Dropzone click/keyboard
-    dom.dropZone.addEventListener("dragover", (e) => {
+    $("dropZone").addEventListener("dragover", (e) => { e.preventDefault(); $("dropZone").classList.add("dragover"); });
+    $("dropZone").addEventListener("dragleave", () => $("dropZone").classList.remove("dragover"));
+    $("dropZone").addEventListener("drop", (e) => {
       e.preventDefault();
-      dom.dropZone.classList.add("dragover");
-    });
-    dom.dropZone.addEventListener("dragleave", () => dom.dropZone.classList.remove("dragover"));
-    dom.dropZone.addEventListener("drop", (e) => {
-      e.preventDefault();
-      dom.dropZone.classList.remove("dragover");
-      ingestFiles(e.dataTransfer.files);
+      $("dropZone").classList.remove("dragover");
+      ingestAndUploadFiles(e.dataTransfer.files);
     });
 
-    // Global drag & drop when dashboard is visible
     let dragDepth = 0;
     window.addEventListener("dragenter", (e) => {
-      if (!state.units.length) return;
+      if (!state.user || !canUpload()) return;
       e.preventDefault();
       dragDepth++;
-      dom.dragOverlay.classList.remove("hidden");
+      $("dragOverlay").classList.remove("hidden");
     });
     window.addEventListener("dragover", (e) => {
-      if (!state.units.length) return;
+      if (!state.user || !canUpload()) return;
       e.preventDefault();
     });
     window.addEventListener("dragleave", () => {
-      if (!state.units.length) return;
+      if (!state.user || !canUpload()) return;
       dragDepth = Math.max(0, dragDepth - 1);
-      if (dragDepth === 0) dom.dragOverlay.classList.add("hidden");
+      if (dragDepth === 0) $("dragOverlay").classList.add("hidden");
     });
     window.addEventListener("drop", (e) => {
-      if (!state.units.length) return;
+      if (!state.user || !canUpload()) return;
       e.preventDefault();
       dragDepth = 0;
-      dom.dragOverlay.classList.add("hidden");
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-        ingestFiles(e.dataTransfer.files);
-      }
+      $("dragOverlay").classList.add("hidden");
+      if (e.dataTransfer?.files?.length) ingestAndUploadFiles(e.dataTransfer.files);
     });
 
-    // Sample loaders
-    dom.btnLoadSamples.addEventListener("click", loadLocalSamples);
-    dom.btnLoadSamplesEmpty.addEventListener("click", loadLocalSamples);
+    // Topbar actions
+    $("btnExportXlsx").addEventListener("click", () => exportFiltered("xlsx"));
+    $("btnExportCsv").addEventListener("click", () => exportFiltered("csv"));
+    $("btnRefreshData").addEventListener("click", () => loadRetainedReports(true));
 
-    // Export & Clear
-    dom.btnExportXlsx.addEventListener("click", () => exportFiltered("xlsx"));
-    dom.btnExportCsv.addEventListener("click", () => exportFiltered("csv"));
-    dom.btnClearAll.addEventListener("click", async () => {
-      state.units = [];
-      state.selectedUnitIds.clear();
-      await saveUnitsToDb();
-      renderAll();
-      toast("Cleared all uploaded units.");
-    });
-
-    // Unit chip toggle / remove
-    dom.unitChips.addEventListener("click", async (e) => {
-      const rmBtn = e.target.closest("[data-remove-id]");
-      if (rmBtn) {
-        e.stopPropagation();
-        const id = rmBtn.dataset.removeId;
-        state.units = state.units.filter((u) => u.id !== id);
-        state.selectedUnitIds.delete(id);
-        if (state.selectedUnitIds.size === 0 && state.units.length) {
-          applySmartDefaultSelection();
-        }
-        assignUnitColors();
-        await saveUnitsToDb();
-        populateFilterOptions();
-        renderAll();
-        return;
-      }
-
+    // Unit chip selection
+    $("unitChips").addEventListener("click", (e) => {
       const chip = e.target.closest("[data-unit-id]");
       if (!chip) return;
-      const id = chip.dataset.unitId;
+      const id = Number(chip.dataset.unitId);
       if (state.selectedUnitIds.has(id)) {
-        if (state.selectedUnitIds.size > 1) {
-          state.selectedUnitIds.delete(id);
-        } else {
-          toast("At least one unit must stay selected.");
-          return;
-        }
+        if (state.selectedUnitIds.size > 1) state.selectedUnitIds.delete(id);
+        else { toast("At least one unit must stay selected."); return; }
       } else {
-        const clickedUnit = state.units.find((u) => u.id === id);
-        // Smart UX: if switching to ALL.Net from sub-units, or switching to a sub-unit from ALL.Net, replace cleanly (hold Shift/Ctrl to force multi-select)
-        if (!e.shiftKey && !e.ctrlKey && !e.metaKey && clickedUnit) {
-          const onlyAggSelected =
-            state.selectedUnitIds.size === 1 &&
-            state.units.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
-          if (clickedUnit.isAggregate) {
-            state.selectedUnitIds.clear();
-            state.selectedUnitIds.add(id);
-          } else if (onlyAggSelected) {
+        const clicked = state.units.find((u) => u.id === id);
+        if (!e.shiftKey && !e.ctrlKey && !e.metaKey && clicked) {
+          const onlyAgg = state.selectedUnitIds.size === 1 && state.units.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
+          if (clicked.isAggregate || onlyAgg) {
             state.selectedUnitIds.clear();
             state.selectedUnitIds.add(id);
           } else {
@@ -1400,56 +1347,43 @@
 
     // Filters
     const onFilterChange = () => {
-      state.filters.ncgp = dom.filterNcgp.value;
-      state.filters.company = dom.filterCompany.value;
-      state.filters.itemClass = dom.filterClass.value;
-      state.filters.status = dom.filterStatus.value;
-      state.filters.search = dom.filterSearch.value.trim();
+      state.filters.ncgp = $("filterNcgp").value;
+      state.filters.company = $("filterCompany").value;
+      state.filters.itemClass = $("filterClass").value;
+      state.filters.status = $("filterStatus").value;
+      state.filters.search = $("filterSearch").value.trim();
       state.explorerPage = 1;
       renderAll();
     };
-    dom.filterNcgp.addEventListener("change", onFilterChange);
-    dom.filterCompany.addEventListener("change", onFilterChange);
-    dom.filterClass.addEventListener("change", onFilterChange);
-    dom.filterStatus.addEventListener("change", onFilterChange);
-
+    $("filterNcgp").addEventListener("change", onFilterChange);
+    $("filterCompany").addEventListener("change", onFilterChange);
+    $("filterClass").addEventListener("change", onFilterChange);
+    $("filterStatus").addEventListener("change", onFilterChange);
     let searchTimer = null;
-    dom.filterSearch.addEventListener("input", () => {
+    $("filterSearch").addEventListener("input", () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(onFilterChange, 160);
     });
-
-    dom.btnResetFilters.addEventListener("click", () => {
+    $("btnResetFilters").addEventListener("click", () => {
       state.filters = { ncgp: "ALL", company: "ALL", itemClass: "ALL", status: "ALL", search: "" };
-      dom.filterNcgp.value = "ALL";
-      dom.filterCompany.value = "ALL";
-      dom.filterClass.value = "ALL";
-      dom.filterStatus.value = "ALL";
-      dom.filterSearch.value = "";
+      $("filterNcgp").value = "ALL";
+      $("filterCompany").value = "ALL";
+      $("filterClass").value = "ALL";
+      $("filterStatus").value = "ALL";
+      $("filterSearch").value = "";
       state.explorerPage = 1;
       renderAll();
     });
 
-    // Tabs
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-    });
-
     // Chart & Matrix controls
-    dom.ncgpChartMetric.addEventListener("change", (e) => {
+    $("ncgpChartMetric").addEventListener("change", (e) => {
       state.ncgpChartMetric = e.target.value;
       renderOverviewCharts(getActiveFilteredRows());
     });
-    dom.compareGroupBy.addEventListener("change", (e) => {
-      state.compareGroupBy = e.target.value;
-      renderComparisonTab();
-    });
-    dom.compareMetric.addEventListener("change", (e) => {
-      state.compareMetric = e.target.value;
-      renderComparisonTab();
-    });
+    $("compareGroupBy").addEventListener("change", (e) => { state.compareGroupBy = e.target.value; renderComparisonTab(); });
+    $("compareMetric").addEventListener("change", (e) => { state.compareMetric = e.target.value; renderComparisonTab(); });
 
-    // Pivot group toggle
+    // Pivot controls
     $("pivotGroupToggle").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-group]");
       if (!btn) return;
@@ -1458,93 +1392,179 @@
       renderPivotTab(getActiveFilteredRows());
     });
 
-    // Pivot sorting
-    dom.tablePivot.querySelector("thead").addEventListener("click", (e) => {
+    $("tablePivot").querySelector("thead").addEventListener("click", (e) => {
       const th = e.target.closest("th[data-sort]");
       if (!th) return;
       const col = th.dataset.sort;
-      if (state.pivotSort.col === col) {
-        state.pivotSort.dir = state.pivotSort.dir === "asc" ? "desc" : "asc";
-      } else {
-        state.pivotSort = { col, dir: col === "key" ? "asc" : "desc" };
-      }
+      state.pivotSort = state.pivotSort.col === col
+        ? { col, dir: state.pivotSort.dir === "asc" ? "desc" : "asc" }
+        : { col, dir: col === "key" ? "asc" : "desc" };
       renderPivotTab(getActiveFilteredRows());
     });
 
-    // Pivot row click -> drill down into Explorer
-    dom.tablePivot.querySelector("tbody").addEventListener("click", (e) => {
+    $("tablePivot").querySelector("tbody").addEventListener("click", (e) => {
       const tr = e.target.closest("tr[data-pivot-key]");
       if (!tr) return;
       const key = tr.dataset.pivotKey;
-      if (state.pivotGroup === "NCGP_NAME") {
-        state.filters.ncgp = key;
-        dom.filterNcgp.value = key;
-      } else if (state.pivotGroup === "ITEM_CLASS_NAME") {
-        state.filters.itemClass = key;
-        dom.filterClass.value = key;
-      } else if (state.pivotGroup === "ITEM_COMPANY") {
-        state.filters.company = key;
-        dom.filterCompany.value = key;
-      }
+      if (state.pivotGroup === "NCGP_NAME") { state.filters.ncgp = key; $("filterNcgp").value = key; }
+      else if (state.pivotGroup === "ITEM_CLASS_NAME") { state.filters.itemClass = key; $("filterClass").value = key; }
+      else if (state.pivotGroup === "ITEM_COMPANY") { state.filters.company = key; $("filterCompany").value = key; }
       state.explorerPage = 1;
-      switchTab("explorer");
+      switchView("explorer");
       renderAll();
     });
 
-    // Top leaderboards click -> drill down into Explorer
-    const drillItemHandler = (e) => {
+    // Leaderboard drilldown
+    const drillItem = (e) => {
       const tr = e.target.closest("tr[data-drill-item]");
       if (!tr) return;
-      const id = tr.dataset.drillItem;
-      state.filters.search = id;
-      dom.filterSearch.value = id;
+      state.filters.search = tr.dataset.drillItem;
+      $("filterSearch").value = tr.dataset.drillItem;
       state.explorerPage = 1;
-      switchTab("explorer");
+      switchView("explorer");
       renderAll();
     };
-    dom.tableTopPos.addEventListener("click", drillItemHandler);
-    dom.tableTopNeg.addEventListener("click", drillItemHandler);
+    $("tableTopPos").addEventListener("click", drillItem);
+    $("tableTopNeg").addEventListener("click", drillItem);
 
     // Explorer sorting & pagination
-    dom.tableExplorer.querySelector("thead").addEventListener("click", (e) => {
+    $("tableExplorer").querySelector("thead").addEventListener("click", (e) => {
       const th = e.target.closest("th[data-sort]");
       if (!th) return;
       const col = th.dataset.sort;
-      if (state.explorerSort.col === col) {
-        state.explorerSort.dir = state.explorerSort.dir === "asc" ? "desc" : "asc";
-      } else {
-        state.explorerSort = { col, dir: ["unit", "ITEM_ID", "ITEM_NAME", "NCGP_NAME", "ITEM_CLASS_NAME", "ITEM_COMPANY"].includes(col) ? "asc" : "desc" };
-      }
+      state.explorerSort = state.explorerSort.col === col
+        ? { col, dir: state.explorerSort.dir === "asc" ? "desc" : "asc" }
+        : { col, dir: ["unit", "ITEM_ID", "ITEM_NAME", "NCGP_NAME", "ITEM_CLASS_NAME", "ITEM_COMPANY"].includes(col) ? "asc" : "desc" };
       state.explorerPage = 1;
       renderExplorerTab(getActiveFilteredRows());
     });
-
-    dom.pageSizeSelect.addEventListener("change", (e) => {
+    $("pageSizeSelect").addEventListener("change", (e) => {
       state.explorerPageSize = Number(e.target.value) || 50;
       state.explorerPage = 1;
       renderExplorerTab(getActiveFilteredRows());
     });
-    dom.btnPrevPage.addEventListener("click", () => {
-      state.explorerPage--;
-      renderExplorerTab(getActiveFilteredRows());
+    $("btnPrevPage").addEventListener("click", () => { state.explorerPage--; renderExplorerTab(getActiveFilteredRows()); });
+    $("btnNextPage").addEventListener("click", () => { state.explorerPage++; renderExplorerTab(getActiveFilteredRows()); });
+
+    // Retained Files delete
+    $("tableRetainedFiles").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-delete-report]");
+      if (!btn) return;
+      deleteRetainedReport(Number(btn.dataset.deleteReport), btn.dataset.fileName);
     });
-    dom.btnNextPage.addEventListener("click", () => {
-      state.explorerPage++;
-      renderExplorerTab(getActiveFilteredRows());
+
+    // Admin User Management events
+    $("btnOpenCreateUserModal").addEventListener("click", () => {
+      $("formCreateUser").reset();
+      openModal("modalCreateUser");
+    });
+
+    $("formCreateUser").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await apiFetch("/api/admin/users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fullName: $("adminNewName").value.trim(),
+            email: $("adminNewEmail").value.trim(),
+            password: $("adminNewPassword").value,
+            role: $("adminNewRole").value
+          })
+        });
+        closeModal("modalCreateUser");
+        toast("User account created.");
+        loadAdminUsers();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+
+    $("tableUsers").addEventListener("change", async (e) => {
+      const sel = e.target.closest("[data-user-role]");
+      if (!sel) return;
+      try {
+        await apiFetch(`/api/admin/users/${sel.dataset.userRole}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: sel.value })
+        });
+        toast("User role updated.");
+        loadAdminUsers();
+      } catch (err) {
+        toast(err.message, true);
+        loadAdminUsers();
+      }
+    });
+
+    $("tableUsers").addEventListener("click", async (e) => {
+      const toggleBtn = e.target.closest("[data-toggle-active]");
+      if (toggleBtn) {
+        const nextActive = toggleBtn.dataset.nextActive === "true";
+        try {
+          await apiFetch(`/api/admin/users/${toggleBtn.dataset.toggleActive}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ isActive: nextActive })
+          });
+          toast(nextActive ? "User activated." : "User disabled.");
+          loadAdminUsers();
+        } catch (err) {
+          toast(err.message, true);
+        }
+        return;
+      }
+
+      const resetBtn = e.target.closest("[data-reset-pw]");
+      if (resetBtn) {
+        $("resetPwUserId").value = resetBtn.dataset.resetPw;
+        $("resetPwTarget").textContent = `Set a new password for ${resetBtn.dataset.userEmail}`;
+        $("resetPwValue").value = "";
+        openModal("modalResetPw");
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-delete-user]");
+      if (delBtn) {
+        if (!confirm(`Delete account ${delBtn.dataset.userEmail}? Their uploaded Excel files will still be retained.`)) return;
+        try {
+          await apiFetch(`/api/admin/users/${delBtn.dataset.deleteUser}`, { method: "DELETE" });
+          toast("User deleted.");
+          loadAdminUsers();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      }
+    });
+
+    $("formResetPw").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await apiFetch(`/api/admin/users/${$("resetPwUserId").value}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: $("resetPwValue").value })
+        });
+        closeModal("modalResetPw");
+        toast("Password reset successfully.");
+      } catch (err) {
+        toast(err.message, true);
+      }
     });
   }
 
-  /* -------------------- Init -------------------- */
+  /* -------------------- Bootstrap -------------------- */
   async function init() {
     bindEvents();
-    detectLocalSamples();
-    const saved = await loadUnitsFromDb();
-    if (saved.length) {
-      state.units = saved;
-      assignUnitColors();
-      applySmartDefaultSelection();
-      populateFilterOptions();
-      renderAll();
+    try {
+      const data = await apiFetch("/api/auth/me");
+      if (data.authenticated && data.user) {
+        enterApp(data.user);
+      } else {
+        showAuthScreen("login");
+      }
+    } catch {
+      showAuthScreen("login");
     }
   }
 

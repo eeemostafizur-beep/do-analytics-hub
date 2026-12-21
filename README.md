@@ -1,23 +1,17 @@
 # DO Analytics Hub
 
-A lightweight, fast web dashboard for uploading and analyzing Delivery Order (DO) Excel reports across multiple business units (e.g. `ALL.Net`, `Best Buy.Net`, `MKT.Net`).
+A full-stack web application for uploading, permanently retaining, and analyzing Delivery Order (DO) Excel reports across multiple business units (`ALL.Net`, `Best Buy.Net`, `MKT.Net`, etc.).
 
 ## Features
-- **Multi-Unit Excel / CSV Upload**: Drag-and-drop multiple `.xlsx`, `.xls`, or `.csv` files at once. Unit names, report dates, and summary/grand-total footer rows are detected automatically.
-- **Smart Double-Count Protection**: Automatically identifies consolidated reports (`ALL.Net`) alongside sub-units (`Best Buy.Net`, `MKT.Net`) and computes the **Other Units Gap** (`ALL.Net − Sub-Units`).
-- **Interactive Analytics**:
-  - KPI scorecard (Gross DO, Sales Return, Delivery/DC, Net DO, Net Realization %, Negative Net DO SKU count)
-  - Unit Performance Comparison, DO Value Waterfall, Top 12 NCGP Brand Groups (click to filter), and Company Code breakdown
-  - Cross-Unit Comparison Matrix (by Brand, Company, Item Class, or SKU)
-  - Sortable Brand/Class/Company Pivot with click-to-drill-down
-  - Paginated Item Explorer with Excel (`.xlsx`) and CSV export
-- **Local Persistence**: Uploaded reports are stored in your browser's `IndexedDB` so they stay loaded across refreshes.
-
-## Run Locally
-```powershell
-python -m http.server 8080
-```
-Open `http://localhost:8080` in your browser. If the `DO Report/` folder is present in the workspace, click **Load Local DO Report Files** (or drag and drop your `.xlsx` files).
-
-## Deploy to Render
-This project includes `render.yaml` configured as a **Render Static Site** (free tier, zero build step). Push this repository to GitHub/GitLab and connect it in Render, or deploy via the Render MCP tool.
+- **Permanent Excel File Retention (PostgreSQL)**: Every uploaded `.xlsx`, `.xls`, or `.csv` file (both the original workbook binary and parsed rows) is saved permanently in PostgreSQL. Download original Excel files anytime from the **Retained Excel Files** sidebar page.
+- **Role-Based Accounts & Authentication**:
+  - Dedicated **Super Admin** account (`rfl1125@rflgroupbd.com`)
+  - Open **Create Account** sign-up for other team members
+  - **User Management** panel for Super Admin / Admin to assign roles (`Super Admin`, `Admin`, `Analyst`, `Viewer`), disable accounts, create users, or reset passwords
+- **Collapsible Sidebar Navigation**:
+  - Overview & Charts
+  - Unit Comparison (with automatic `Other Units Gap` reconciliation)
+  - Brand & Class Pivot
+  - Item Explorer (with Excel & CSV export)
+  - Retained Excel Files Library
+  - User Management (Admin / Super Admin)
