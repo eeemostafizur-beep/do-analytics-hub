@@ -30,12 +30,27 @@ SESSION_DAYS = 7
 
 VALID_ROLES = ("super_admin", "admin", "analyst", "viewer")
 
+DEFAULT_CMS = {
+    "site_title": "DO Analytics Hub",
+    "site_subtitle": "RFL DO Intelligence",
+    "login_headline": "Multi-Unit Delivery Order Intelligence & Retained Excel Archive",
+    "login_notice": "Uploaded DO Excel files are retained securely on the server for all authorized team accounts.",
+    "upload_guidelines": "Upload unit DO Summary Excel reports (.xlsx, .xls, .csv). Every upload is versioned in History so you can audit changes and compare against previous reports anytime.",
+    "announcement_enabled": "false",
+    "announcement_type": "info",
+    "announcement_text": "",
+    "accent_theme": "blue",
+    "allow_registration": "true",
+    "default_signup_role": "analyst",
+    "currency_label": "Value",
+}
+
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024  # 32 MB max upload
 
 
 # ---------------------------------------------------------------------------
-# Helpers: Time & Password Hashing (stdlib scrypt — zero extra C deps)
+# Helpers: Time, Password Hashing, User-Agent / IP Parsing
 # ---------------------------------------------------------------------------
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -66,6 +81,50 @@ def verify_password(password: str, stored: str) -> bool:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def get_client_ip() -> str:
+    xff = request.headers.get("X-Forwarded-For", "").strip()
+    if xff:
+        return xff.split(",")[0].strip()[:64]
+    return (request.remote_addr or "unknown")[:64]
+
+
+def parse_user_agent(ua: str) -> tuple[str, str, str]:
+    s = (ua or "").lower()
+    if "edg/" in s or "edge/" in s:
+        browser = "Edge"
+    elif "opr/" in s or "opera" in s:
+        browser = "Opera"
+    elif "chrome/" in s and "chromium" not in s:
+        browser = "Chrome"
+    elif "firefox/" in s:
+        browser = "Firefox"
+    elif "safari/" in s and "chrome/" not in s:
+        browser = "Safari"
+    else:
+        browser = "Other"
+
+    if "windows" in s:
+        os_name = "Windows"
+    elif "android" in s:
+        os_name = "Android"
+    elif "iphone" in s or "ipad" in s or "ios" in s:
+        os_name = "iOS"
+    elif "mac os" in s or "macintosh" in s:
+        os_name = "macOS"
+    elif "linux" in s:
+        os_name = "Linux"
+    else:
+        os_name = "Other"
+
+    if "mobile" in s or "iphone" in s or ("android" in s and "tablet" not in s):
+        device = "Mobile"
+    elif "ipad" in s or "tablet" in s:
+        device = "Tablet"
+    else:
+        device = "Desktop"
+    return browser, os_name, device
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +227,72 @@ def init_db():
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_do_reports_uploaded_by ON do_reports(uploaded_by)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_do_reports_uploaded_at ON do_reports(uploaded_at DESC)")
+
+            # Versioned Upload & Audit History table
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS do_report_history (
+                    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    report_id BIGINT,
+                    unit_name TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    file_size BIGINT NOT NULL DEFAULT 0,
+                    sheet_name TEXT NOT NULL DEFAULT '',
+                    report_date TEXT NOT NULL DEFAULT '',
+                    is_aggregate BOOLEAN NOT NULL DEFAULT FALSE,
+                    version_num INTEGER NOT NULL DEFAULT 1,
+                    action TEXT NOT NULL DEFAULT 'uploaded',
+                    notes TEXT NOT NULL DEFAULT '',
+                    sku_count INTEGER NOT NULL DEFAULT 0,
+                    neg_count INTEGER NOT NULL DEFAULT 0,
+                    total_do DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    total_do_qty DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    total_sr DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    total_sr_qty DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    total_dc DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    total_dc_qty DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    net_do DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    net_qty DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    net_disc DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    file_bytes BYTEA,
+                    rows_gzip BYTEA,
+                    uploaded_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+                    uploaded_by_email TEXT NOT NULL DEFAULT '',
+                    uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_history_unit_time ON do_report_history(unit_name, uploaded_at DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_history_uploaded_at ON do_report_history(uploaded_at DESC)")
+
+            # Admin CMS settings table
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS cms_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_by_email TEXT NOT NULL DEFAULT '',
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+
+            # Visitor & Activity Insights table
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS visitor_events (
+                    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+                    user_email TEXT NOT NULL DEFAULT '',
+                    user_role TEXT NOT NULL DEFAULT 'guest',
+                    event_type TEXT NOT NULL,
+                    view_name TEXT NOT NULL DEFAULT '',
+                    ip_address TEXT NOT NULL DEFAULT '',
+                    browser TEXT NOT NULL DEFAULT '',
+                    os_name TEXT NOT NULL DEFAULT '',
+                    device_type TEXT NOT NULL DEFAULT '',
+                    meta_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_visitor_created_at ON visitor_events(created_at DESC)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_visitor_event_type ON visitor_events(event_type)")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_visitor_user_id ON visitor_events(user_id)")
         else:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS users (
@@ -190,7 +315,6 @@ def init_db():
                     expires_at TEXT NOT NULL
                 )
             """)
-            db.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS do_reports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -218,9 +342,107 @@ def init_db():
                     uploaded_at TEXT NOT NULL
                 )
             """)
-            db.execute("CREATE INDEX IF NOT EXISTS idx_do_reports_uploaded_by ON do_reports(uploaded_by)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS do_report_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    report_id INTEGER,
+                    unit_name TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    file_size INTEGER NOT NULL DEFAULT 0,
+                    sheet_name TEXT NOT NULL DEFAULT '',
+                    report_date TEXT NOT NULL DEFAULT '',
+                    is_aggregate INTEGER NOT NULL DEFAULT 0,
+                    version_num INTEGER NOT NULL DEFAULT 1,
+                    action TEXT NOT NULL DEFAULT 'uploaded',
+                    notes TEXT NOT NULL DEFAULT '',
+                    sku_count INTEGER NOT NULL DEFAULT 0,
+                    neg_count INTEGER NOT NULL DEFAULT 0,
+                    total_do REAL NOT NULL DEFAULT 0,
+                    total_do_qty REAL NOT NULL DEFAULT 0,
+                    total_sr REAL NOT NULL DEFAULT 0,
+                    total_sr_qty REAL NOT NULL DEFAULT 0,
+                    total_dc REAL NOT NULL DEFAULT 0,
+                    total_dc_qty REAL NOT NULL DEFAULT 0,
+                    net_do REAL NOT NULL DEFAULT 0,
+                    net_qty REAL NOT NULL DEFAULT 0,
+                    net_disc REAL NOT NULL DEFAULT 0,
+                    file_bytes BLOB,
+                    rows_gzip BLOB,
+                    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    uploaded_by_email TEXT NOT NULL DEFAULT '',
+                    uploaded_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS cms_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_by_email TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS visitor_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    user_email TEXT NOT NULL DEFAULT '',
+                    user_role TEXT NOT NULL DEFAULT 'guest',
+                    event_type TEXT NOT NULL,
+                    view_name TEXT NOT NULL DEFAULT '',
+                    ip_address TEXT NOT NULL DEFAULT '',
+                    browser TEXT NOT NULL DEFAULT '',
+                    os_name TEXT NOT NULL DEFAULT '',
+                    device_type TEXT NOT NULL DEFAULT '',
+                    meta_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL
+                )
+            """)
 
-        # Seed Super Admin account idempotently (safe under concurrent startup)
+        # Seed default CMS settings idempotently
+        now_val = utc_iso()
+        for k, v in DEFAULT_CMS.items():
+            db.execute(
+                """
+                INSERT INTO cms_settings (key, value, updated_by_email, updated_at)
+                VALUES (%s, %s, 'system', %s)
+                ON CONFLICT (key) DO NOTHING
+                """,
+                (k, v, now_val),
+            )
+
+        # Backfill any pre-existing do_reports into do_report_history if history is empty
+        hist_count = db.fetchone("SELECT COUNT(*) AS cnt FROM do_report_history")["cnt"]
+        if hist_count == 0:
+            existing_reports = db.fetchall("SELECT * FROM do_reports ORDER BY uploaded_at ASC")
+            for rep in existing_reports:
+                db.execute(
+                    """
+                    INSERT INTO do_report_history (
+                        report_id, unit_name, file_name, file_size, sheet_name, report_date,
+                        is_aggregate, version_num, action, notes, sku_count, neg_count,
+                        total_do, total_do_qty, total_sr, total_sr_qty,
+                        total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                        file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s,
+                        %s, 1, 'uploaded', 'Initial retained snapshot', %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s
+                    )
+                    """,
+                    (
+                        rep["id"], rep["unit_name"], rep["file_name"], rep["file_size"],
+                        rep["sheet_name"], rep["report_date"], rep["is_aggregate"],
+                        rep["sku_count"], rep["neg_count"],
+                        rep["total_do"], rep["total_do_qty"], rep["total_sr"], rep["total_sr_qty"],
+                        rep["total_dc"], rep["total_dc_qty"], rep["net_do"], rep["net_qty"], rep["net_disc"],
+                        bytes(rep["file_bytes"]), bytes(rep["rows_gzip"]),
+                        rep["uploaded_by"], rep["uploaded_by_email"], rep["uploaded_at"],
+                    ),
+                )
+
+        # Seed Super Admin account idempotently
         existing = db.fetchone("SELECT id, role, is_active FROM users WHERE email = %s", (SUPER_ADMIN_EMAIL,))
         if not existing:
             if SUPER_ADMIN_PASSWORD:
@@ -243,6 +465,51 @@ def init_db():
                 "UPDATE users SET role = 'super_admin', is_active = %s WHERE id = %s",
                 (True if db.is_pg else 1, existing["id"]),
             )
+
+
+def get_cms_dict(db: DBConnection | None = None) -> dict:
+    def _load(conn):
+        rows = conn.fetchall("SELECT key, value FROM cms_settings")
+        out = dict(DEFAULT_CMS)
+        for r in rows:
+            out[r["key"]] = r["value"]
+        return out
+
+    if db is not None:
+        return _load(db)
+    with DBConnection() as conn:
+        return _load(conn)
+
+
+def log_visitor_event(event_type: str, view_name: str = "", meta: dict | None = None, user: dict | None = None):
+    try:
+        u = user if user is not None else get_current_user()
+        browser, os_name, device = parse_user_agent(request.headers.get("User-Agent", ""))
+        ip = get_client_ip()
+        with DBConnection() as db:
+            db.execute(
+                """
+                INSERT INTO visitor_events (
+                    user_id, user_email, user_role, event_type, view_name,
+                    ip_address, browser, os_name, device_type, meta_json, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    u["id"] if u else None,
+                    u["email"] if u else "guest",
+                    u["role"] if u else "guest",
+                    event_type[:40],
+                    (view_name or "")[:80],
+                    ip,
+                    browser,
+                    os_name,
+                    device,
+                    json.dumps(meta or {})[:1000],
+                    utc_iso(),
+                ),
+            )
+    except Exception:
+        pass
 
 
 def serialize_user(u: dict) -> dict:
@@ -290,6 +557,16 @@ def serialize_report_meta(r: dict) -> dict:
             "NET_DO": float(r["net_do"] or 0),
         },
     }
+
+
+def serialize_history_meta(h: dict) -> dict:
+    base = serialize_report_meta(h)
+    base["reportId"] = h.get("report_id")
+    base["versionNum"] = int(h.get("version_num") or 1)
+    base["action"] = h.get("action") or "uploaded"
+    base["notes"] = h.get("notes") or ""
+    base["hasSnapshot"] = bool(h.get("has_snapshot"))
+    return base
 
 
 # ---------------------------------------------------------------------------
@@ -355,8 +632,7 @@ def create_session_response(user_row: dict, payload: dict, status_code: int = 20
 def require_auth(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        user = get_current_user()
-        if not user:
+        if not get_current_user():
             return jsonify({"error": "Authentication required"}), 401
         return fn(*args, **kwargs)
 
@@ -380,7 +656,7 @@ def require_roles(*roles):
 
 
 # ---------------------------------------------------------------------------
-# Static Frontend Routes (explicit Content-Type avoids Windows mimetypes bug)
+# Static Frontend Routes
 # ---------------------------------------------------------------------------
 def serve_static_text(filename: str, content_type: str):
     path = BASE_DIR / filename
@@ -412,6 +688,248 @@ def healthz():
 
 
 # ---------------------------------------------------------------------------
+# Public & Admin CMS API
+# ---------------------------------------------------------------------------
+@app.get("/api/cms/public")
+def api_cms_public():
+    return jsonify({"cms": get_cms_dict()})
+
+
+@app.get("/api/admin/cms")
+@require_roles("super_admin", "admin")
+def api_admin_get_cms():
+    with DBConnection() as db:
+        rows = db.fetchall("SELECT key, value, updated_by_email, updated_at FROM cms_settings")
+    cms = dict(DEFAULT_CMS)
+    last_updated = None
+    last_by = ""
+    for r in rows:
+        cms[r["key"]] = r["value"]
+        ts = r["updated_at"].isoformat() if hasattr(r["updated_at"], "isoformat") else r["updated_at"]
+        if r["updated_by_email"] != "system" and (last_updated is None or ts > last_updated):
+            last_updated = ts
+            last_by = r["updated_by_email"]
+    return jsonify({"cms": cms, "lastUpdatedAt": last_updated, "lastUpdatedBy": last_by})
+
+
+@app.put("/api/admin/cms")
+@require_roles("super_admin", "admin")
+def api_admin_update_cms():
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    allowed_themes = {"blue", "emerald", "indigo", "amber", "rose"}
+    allowed_ann = {"info", "warning", "success"}
+    allowed_signup_roles = {"analyst", "viewer"}
+
+    updates = {}
+    for k in DEFAULT_CMS:
+        if k in data:
+            val = str(data[k]).strip()
+            if k == "accent_theme" and val not in allowed_themes:
+                continue
+            if k == "announcement_type" and val not in allowed_ann:
+                continue
+            if k == "default_signup_role" and val not in allowed_signup_roles:
+                continue
+            if k in ("announcement_enabled", "allow_registration"):
+                val = "true" if str(data[k]).lower() in ("true", "1", "yes") else "false"
+            updates[k] = val[:1200]
+
+    now_val = utc_iso()
+    with DBConnection() as db:
+        for k, v in updates.items():
+            db.execute(
+                """
+                INSERT INTO cms_settings (key, value, updated_by_email, updated_at)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (key) DO UPDATE SET
+                    value = EXCLUDED.value,
+                    updated_by_email = EXCLUDED.updated_by_email,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (k, v, user["email"], now_val),
+            )
+        cms = get_cms_dict(db)
+    log_visitor_event("cms_update", "admin_cms", {"keys": list(updates.keys())}, user=user)
+    return jsonify({"cms": cms, "ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Visitor Tracking & Insights API
+# ---------------------------------------------------------------------------
+@app.post("/api/track")
+def api_track_event():
+    data = request.get_json(silent=True) or {}
+    event_type = str(data.get("eventType", "page_view")).strip().lower()
+    if event_type not in ("page_view", "view_change", "export", "compare"):
+        return jsonify({"ok": True})
+    view_name = str(data.get("viewName", "")).strip()
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    log_visitor_event(event_type, view_name, meta)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/admin/insights")
+@require_roles("super_admin", "admin")
+def api_admin_insights():
+    try:
+        days = int(request.args.get("days", "30"))
+    except ValueError:
+        days = 30
+    days = max(1, min(days, 365))
+    since = utc_now() - timedelta(days=days)
+    since_iso = utc_iso(since)
+
+    with DBConnection() as db:
+        events = db.fetchall(
+            """
+            SELECT id, user_id, user_email, user_role, event_type, view_name,
+                   ip_address, browser, os_name, device_type, meta_json, created_at
+            FROM visitor_events
+            WHERE created_at >= %s
+            ORDER BY created_at DESC
+            LIMIT 5000
+            """,
+            (since_iso,),
+        )
+
+    total_events = len(events)
+    page_views = 0
+    uploads = 0
+    downloads = 0
+    exports = 0
+    compares = 0
+    unique_visitors = set()
+    active_users = set()
+
+    daily_map = {}
+    view_counts = {}
+    browser_counts = {}
+    device_counts = {}
+    user_stats = {}
+
+    for ev in events:
+        et = ev["event_type"]
+        email = ev["user_email"] or "guest"
+        ip = ev["ip_address"] or "unknown"
+        unique_visitors.add(email if email != "guest" else f"ip:{ip}")
+        if email != "guest":
+            active_users.add(email)
+
+        if et in ("page_view", "view_change"):
+            page_views += 1
+        elif et == "upload":
+            uploads += 1
+        elif et == "download":
+            downloads += 1
+        elif et == "export":
+            exports += 1
+        elif et == "compare":
+            compares += 1
+
+        ts = ev["created_at"].isoformat() if hasattr(ev["created_at"], "isoformat") else str(ev["created_at"])
+        day = ts[:10]
+        if day not in daily_map:
+            daily_map[day] = {"date": day, "visits": 0, "actions": 0, "uniques": set()}
+        if et in ("page_view", "view_change", "login"):
+            daily_map[day]["visits"] += 1
+        else:
+            daily_map[day]["actions"] += 1
+        daily_map[day]["uniques"].add(email if email != "guest" else f"ip:{ip}")
+
+        if ev["view_name"]:
+            view_counts[ev["view_name"]] = view_counts.get(ev["view_name"], 0) + 1
+        if ev["browser"]:
+            browser_counts[ev["browser"]] = browser_counts.get(ev["browser"], 0) + 1
+        if ev["device_type"]:
+            device_counts[ev["device_type"]] = device_counts.get(ev["device_type"], 0) + 1
+
+        if email != "guest":
+            us = user_stats.get(email)
+            if not us:
+                us = {
+                    "email": email,
+                    "role": ev["user_role"],
+                    "events": 0,
+                    "uploads": 0,
+                    "downloads": 0,
+                    "exports": 0,
+                    "lastSeen": ts,
+                }
+                user_stats[email] = us
+            us["events"] += 1
+            if et == "upload":
+                us["uploads"] += 1
+            elif et == "download":
+                us["downloads"] += 1
+            elif et == "export":
+                us["exports"] += 1
+            if ts > us["lastSeen"]:
+                us["lastSeen"] = ts
+
+    # Fill continuous days for clean chart
+    daily_series = []
+    for offset in range(min(days, 30) - 1, -1, -1):
+        d_str = (utc_now() - timedelta(days=offset)).strftime("%Y-%m-%d")
+        bucket = daily_map.get(d_str)
+        daily_series.append({
+            "date": d_str,
+            "visits": bucket["visits"] if bucket else 0,
+            "actions": bucket["actions"] if bucket else 0,
+            "uniqueVisitors": len(bucket["uniques"]) if bucket else 0,
+        })
+
+    recent_logs = []
+    for ev in events[:100]:
+        ts = ev["created_at"].isoformat() if hasattr(ev["created_at"], "isoformat") else str(ev["created_at"])
+        recent_logs.append({
+            "id": ev["id"],
+            "email": ev["user_email"] or "guest",
+            "role": ev["user_role"] or "guest",
+            "eventType": ev["event_type"],
+            "viewName": ev["view_name"] or "",
+            "ip": ev["ip_address"] or "",
+            "browser": ev["browser"] or "",
+            "os": ev["os_name"] or "",
+            "device": ev["device_type"] or "",
+            "meta": ev["meta_json"] or "{}",
+            "createdAt": ts,
+        })
+
+    return jsonify({
+        "days": days,
+        "summary": {
+            "totalEvents": total_events,
+            "pageViews": page_views,
+            "uniqueVisitors": len(unique_visitors),
+            "activeUsers": len(active_users),
+            "uploads": uploads,
+            "downloads": downloads,
+            "exports": exports,
+            "compares": compares,
+        },
+        "daily": daily_series,
+        "topViews": sorted(
+            [{"name": k, "count": v} for k, v in view_counts.items()],
+            key=lambda x: x["count"],
+            reverse=True,
+        )[:10],
+        "browsers": sorted(
+            [{"name": k, "count": v} for k, v in browser_counts.items()],
+            key=lambda x: x["count"],
+            reverse=True,
+        ),
+        "devices": sorted(
+            [{"name": k, "count": v} for k, v in device_counts.items()],
+            key=lambda x: x["count"],
+            reverse=True,
+        ),
+        "topUsers": sorted(user_stats.values(), key=lambda x: x["events"], reverse=True)[:20],
+        "recentLogs": recent_logs,
+    })
+
+
+# ---------------------------------------------------------------------------
 # Auth API
 # ---------------------------------------------------------------------------
 @app.get("/api/auth/me")
@@ -424,6 +942,10 @@ def api_me():
 
 @app.post("/api/auth/register")
 def api_register():
+    cms = get_cms_dict()
+    if cms.get("allow_registration", "true") != "true":
+        return jsonify({"error": "Public registration is currently disabled by an administrator."}), 403
+
     data = request.get_json(silent=True) or {}
     email = str(data.get("email", "")).strip().lower()
     full_name = str(data.get("fullName", "")).strip()
@@ -436,20 +958,24 @@ def api_register():
     if len(password) < 6:
         return jsonify({"error": "Password must be at least 6 characters long."}), 400
 
+    default_role = cms.get("default_signup_role", "analyst")
+    if default_role not in ("analyst", "viewer"):
+        default_role = "analyst"
+
     with DBConnection() as db:
-        existing = db.fetchone("SELECT id FROM users WHERE email = %s", (email,))
-        if existing:
+        if db.fetchone("SELECT id FROM users WHERE email = %s", (email,)):
             return jsonify({"error": "An account with this email already exists. Please sign in instead."}), 409
 
         db.execute(
             """
             INSERT INTO users (email, full_name, password_hash, role, is_active, created_at)
-            VALUES (%s, %s, %s, 'analyst', %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s)
             """,
-            (email, full_name, hash_password(password), True if db.is_pg else 1, utc_iso()),
+            (email, full_name, hash_password(password), default_role, True if db.is_pg else 1, utc_iso()),
         )
         user = db.fetchone("SELECT * FROM users WHERE email = %s", (email,))
 
+    log_visitor_event("register", "auth", {"role": default_role}, user=user)
     return create_session_response(user, {"user": serialize_user(user)}, status_code=201)
 
 
@@ -470,6 +996,7 @@ def api_login():
     if not user["is_active"]:
         return jsonify({"error": "This account has been disabled by an administrator."}), 403
 
+    log_visitor_event("login", "auth", {}, user=user)
     return create_session_response(user, {"user": serialize_user(user)})
 
 
@@ -503,7 +1030,7 @@ def api_change_password():
 
 
 # ---------------------------------------------------------------------------
-# Retained DO Excel Reports API
+# Retained DO Excel Reports & Version History API
 # ---------------------------------------------------------------------------
 @app.get("/api/reports")
 @require_auth
@@ -537,8 +1064,7 @@ def api_all_reports_data():
     reports = []
     for r in rows:
         item = serialize_report_meta(r)
-        raw_gz = bytes(r["rows_gzip"])
-        item["rows"] = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+        item["rows"] = json.loads(gzip.decompress(bytes(r["rows_gzip"])).decode("utf-8"))
         reports.append(item)
 
     payload = json.dumps({"reports": reports}).encode("utf-8")
@@ -558,6 +1084,7 @@ def api_upload_report():
     file_storage = request.files.get("file")
     meta_raw = request.form.get("meta", "")
     rows_raw = request.form.get("rows", "")
+    notes = str(request.form.get("notes", "")).strip()[:500]
 
     if not file_storage or not file_storage.filename:
         return jsonify({"error": "Excel file is required."}), 400
@@ -582,7 +1109,6 @@ def api_upload_report():
     report_date = str(meta.get("reportDate", "")).strip()
     is_aggregate = bool(meta.get("isAggregate", False))
 
-    # Server-side recomputation of summary totals for integrity
     total_do = sum(float(r.get("TOTAL_DO") or 0) for r in rows)
     total_do_qty = sum(float(r.get("TOTAL_DO_QTY") or 0) for r in rows)
     total_sr = sum(float(r.get("TOTAL_SR") or 0) for r in rows)
@@ -598,8 +1124,14 @@ def api_upload_report():
 
     with DBConnection() as db:
         existing = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (file_name,))
+        max_ver_row = db.fetchone(
+            "SELECT COALESCE(MAX(version_num), 0) AS mv FROM do_report_history WHERE unit_name = %s",
+            (unit_name,),
+        )
+        next_ver = int(max_ver_row["mv"] or 0) + 1
         agg_val = is_aggregate if db.is_pg else (1 if is_aggregate else 0)
         now_val = utc_iso()
+
         if existing:
             db.execute(
                 """
@@ -620,18 +1152,8 @@ def api_upload_report():
                     existing["id"],
                 ),
             )
-            saved = db.fetchone(
-                """
-                SELECT id, unit_name, file_name, file_size, sheet_name, report_date,
-                       is_aggregate, sku_count, neg_count,
-                       total_do, total_do_qty, total_sr, total_sr_qty,
-                       total_dc, total_dc_qty, net_do, net_qty, net_disc,
-                       uploaded_by, uploaded_by_email, uploaded_at
-                FROM do_reports WHERE id = %s
-                """,
-                (existing["id"],),
-            )
-            action = "updated"
+            report_id = existing["id"]
+            action = "replaced"
         else:
             db.execute(
                 """
@@ -657,31 +1179,64 @@ def api_upload_report():
                     file_bytes, rows_gz, user["id"], user["email"], now_val,
                 ),
             )
-            saved = db.fetchone(
-                """
-                SELECT id, unit_name, file_name, file_size, sheet_name, report_date,
-                       is_aggregate, sku_count, neg_count,
-                       total_do, total_do_qty, total_sr, total_sr_qty,
-                       total_dc, total_dc_qty, net_do, net_qty, net_disc,
-                       uploaded_by, uploaded_by_email, uploaded_at
-                FROM do_reports WHERE file_name = %s
-                """,
-                (file_name,),
-            )
-            action = "created"
+            saved_row = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (file_name,))
+            report_id = saved_row["id"]
+            action = "uploaded"
 
+        # Always append an immutable snapshot to do_report_history
+        db.execute(
+            """
+            INSERT INTO do_report_history (
+                report_id, unit_name, file_name, file_size, sheet_name, report_date,
+                is_aggregate, version_num, action, notes, sku_count, neg_count,
+                total_do, total_do_qty, total_sr, total_sr_qty,
+                total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s
+            )
+            """,
+            (
+                report_id, unit_name, file_name, len(file_bytes), sheet_name, report_date,
+                agg_val, next_ver, action, notes, len(rows), neg_count,
+                total_do, total_do_qty, total_sr, total_sr_qty,
+                total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                file_bytes, rows_gz, user["id"], user["email"], now_val,
+            ),
+        )
+
+        saved = db.fetchone(
+            """
+            SELECT id, unit_name, file_name, file_size, sheet_name, report_date,
+                   is_aggregate, sku_count, neg_count,
+                   total_do, total_do_qty, total_sr, total_sr_qty,
+                   total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                   uploaded_by, uploaded_by_email, uploaded_at
+            FROM do_reports WHERE id = %s
+            """,
+            (report_id,),
+        )
+
+    log_visitor_event("upload", "files", {"fileName": file_name, "unit": unit_name, "version": next_ver, "action": action}, user=user)
     out = serialize_report_meta(saved)
     out["rows"] = rows
-    return jsonify({"action": action, "report": out}), 201 if action == "created" else 200
+    out["versionNum"] = next_ver
+    return jsonify({"action": action, "versionNum": next_ver, "report": out}), 201 if action == "uploaded" else 200
 
 
 @app.get("/api/reports/<int:report_id>/download")
 @require_auth
 def api_download_report(report_id: int):
+    user = get_current_user()
     with DBConnection() as db:
-        row = db.fetchone("SELECT file_name, file_bytes FROM do_reports WHERE id = %s", (report_id,))
+        row = db.fetchone("SELECT file_name, unit_name, file_bytes FROM do_reports WHERE id = %s", (report_id,))
     if not row:
         return jsonify({"error": "File not found."}), 404
+    log_visitor_event("download", "files", {"fileName": row["file_name"], "unit": row["unit_name"]}, user=user)
     fname = row["file_name"].replace('"', "")
     ext = os.path.splitext(fname)[1].lower()
     ctype = (
@@ -703,12 +1258,223 @@ def api_download_report(report_id: int):
 def api_delete_report(report_id: int):
     user = get_current_user()
     with DBConnection() as db:
-        report = db.fetchone("SELECT id, uploaded_by FROM do_reports WHERE id = %s", (report_id,))
+        report = db.fetchone("SELECT * FROM do_reports WHERE id = %s", (report_id,))
         if not report:
             return jsonify({"error": "Report not found."}), 404
         if user["role"] not in ("super_admin", "admin") and report["uploaded_by"] != user["id"]:
             return jsonify({"error": "Only administrators or the file uploader can delete this file."}), 403
+
+        max_ver_row = db.fetchone(
+            "SELECT COALESCE(MAX(version_num), 0) AS mv FROM do_report_history WHERE unit_name = %s",
+            (report["unit_name"],),
+        )
+        next_ver = int(max_ver_row["mv"] or 0) + 1
+        # Record audit entry in history while keeping previous snapshots intact
+        db.execute(
+            """
+            INSERT INTO do_report_history (
+                report_id, unit_name, file_name, file_size, sheet_name, report_date,
+                is_aggregate, version_num, action, notes, sku_count, neg_count,
+                total_do, total_do_qty, total_sr, total_sr_qty,
+                total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, 'deleted', %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                NULL, NULL, %s, %s, %s
+            )
+            """,
+            (
+                report["id"], report["unit_name"], report["file_name"], report["file_size"],
+                report["sheet_name"], report["report_date"], report["is_aggregate"],
+                next_ver, f"Removed from active dashboard by {user['email']}",
+                report["sku_count"], report["neg_count"],
+                report["total_do"], report["total_do_qty"], report["total_sr"], report["total_sr_qty"],
+                report["total_dc"], report["total_dc_qty"], report["net_do"], report["net_qty"], report["net_disc"],
+                user["id"], user["email"], utc_iso(),
+            ),
+        )
         db.execute("DELETE FROM do_reports WHERE id = %s", (report_id,))
+    log_visitor_event("delete", "files", {"fileName": report["file_name"], "unit": report["unit_name"]}, user=user)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/reports/history")
+@require_auth
+def api_reports_history():
+    with DBConnection() as db:
+        rows = db.fetchall("""
+            SELECT id, report_id, unit_name, file_name, file_size, sheet_name, report_date,
+                   is_aggregate, version_num, action, notes, sku_count, neg_count,
+                   total_do, total_do_qty, total_sr, total_sr_qty,
+                   total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                   (rows_gzip IS NOT NULL) AS has_snapshot,
+                   uploaded_by, uploaded_by_email, uploaded_at
+            FROM do_report_history
+            ORDER BY uploaded_at DESC, id DESC
+            LIMIT 300
+        """)
+    return jsonify({"history": [serialize_history_meta(h) for h in rows]})
+
+
+@app.get("/api/reports/history/<int:history_id>/download")
+@require_auth
+def api_download_history_file(history_id: int):
+    user = get_current_user()
+    with DBConnection() as db:
+        row = db.fetchone(
+            "SELECT file_name, unit_name, version_num, file_bytes FROM do_report_history WHERE id = %s",
+            (history_id,),
+        )
+    if not row or not row["file_bytes"]:
+        return jsonify({"error": "Historical file snapshot not available."}), 404
+    log_visitor_event(
+        "download",
+        "file_history",
+        {"fileName": row["file_name"], "unit": row["unit_name"], "version": row["version_num"]},
+        user=user,
+    )
+    fname = row["file_name"].replace('"', "")
+    ext = os.path.splitext(fname)[1].lower()
+    ctype = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if ext == ".xlsx"
+        else "text/csv; charset=utf-8"
+        if ext == ".csv"
+        else "application/octet-stream"
+    )
+    return Response(
+        bytes(row["file_bytes"]),
+        content_type=ctype,
+        headers={"Content-Disposition": f'attachment; filename="v{row["version_num"]}_{fname}"'},
+    )
+
+
+@app.get("/api/reports/history/<int:history_id>/rows")
+@require_auth
+def api_history_rows(history_id: int):
+    with DBConnection() as db:
+        row = db.fetchone(
+            """
+            SELECT id, report_id, unit_name, file_name, file_size, sheet_name, report_date,
+                   is_aggregate, version_num, action, notes, sku_count, neg_count,
+                   total_do, total_do_qty, total_sr, total_sr_qty,
+                   total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                   (rows_gzip IS NOT NULL) AS has_snapshot,
+                   rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
+            FROM do_report_history
+            WHERE id = %s
+            """,
+            (history_id,),
+        )
+    if not row or not row["rows_gzip"]:
+        return jsonify({"error": "Historical snapshot data not available."}), 404
+    meta = serialize_history_meta(row)
+    rows = json.loads(gzip.decompress(bytes(row["rows_gzip"])).decode("utf-8"))
+    payload = json.dumps({"snapshot": meta, "rows": rows}).encode("utf-8")
+    if "gzip" in request.headers.get("Accept-Encoding", ""):
+        return Response(
+            gzip.compress(payload, compresslevel=6),
+            content_type="application/json; charset=utf-8",
+            headers={"Content-Encoding": "gzip"},
+        )
+    return Response(payload, content_type="application/json; charset=utf-8")
+
+
+@app.post("/api/reports/history/<int:history_id>/restore")
+@require_roles("super_admin", "admin", "analyst")
+def api_restore_history(history_id: int):
+    user = get_current_user()
+    with DBConnection() as db:
+        snap = db.fetchone("SELECT * FROM do_report_history WHERE id = %s", (history_id,))
+        if not snap or not snap["file_bytes"] or not snap["rows_gzip"]:
+            return jsonify({"error": "Cannot restore: snapshot data is unavailable."}), 404
+
+        existing = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (snap["file_name"],))
+        now_val = utc_iso()
+        if existing:
+            db.execute(
+                """
+                UPDATE do_reports
+                SET unit_name = %s, file_size = %s, sheet_name = %s, report_date = %s,
+                    is_aggregate = %s, sku_count = %s, neg_count = %s,
+                    total_do = %s, total_do_qty = %s, total_sr = %s, total_sr_qty = %s,
+                    total_dc = %s, total_dc_qty = %s, net_do = %s, net_qty = %s, net_disc = %s,
+                    file_bytes = %s, rows_gzip = %s, uploaded_by = %s, uploaded_by_email = %s, uploaded_at = %s
+                WHERE id = %s
+                """,
+                (
+                    snap["unit_name"], snap["file_size"], snap["sheet_name"], snap["report_date"],
+                    snap["is_aggregate"], snap["sku_count"], snap["neg_count"],
+                    snap["total_do"], snap["total_do_qty"], snap["total_sr"], snap["total_sr_qty"],
+                    snap["total_dc"], snap["total_dc_qty"], snap["net_do"], snap["net_qty"], snap["net_disc"],
+                    bytes(snap["file_bytes"]), bytes(snap["rows_gzip"]),
+                    user["id"], user["email"], now_val, existing["id"],
+                ),
+            )
+            rep_id = existing["id"]
+        else:
+            db.execute(
+                """
+                INSERT INTO do_reports (
+                    unit_name, file_name, file_size, sheet_name, report_date,
+                    is_aggregate, sku_count, neg_count,
+                    total_do, total_do_qty, total_sr, total_sr_qty,
+                    total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                    file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
+                ) VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    snap["unit_name"], snap["file_name"], snap["file_size"], snap["sheet_name"], snap["report_date"],
+                    snap["is_aggregate"], snap["sku_count"], snap["neg_count"],
+                    snap["total_do"], snap["total_do_qty"], snap["total_sr"], snap["total_sr_qty"],
+                    snap["total_dc"], snap["total_dc_qty"], snap["net_do"], snap["net_qty"], snap["net_disc"],
+                    bytes(snap["file_bytes"]), bytes(snap["rows_gzip"]),
+                    user["id"], user["email"], now_val,
+                ),
+            )
+            rep_id = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (snap["file_name"],))["id"]
+
+        max_ver_row = db.fetchone(
+            "SELECT COALESCE(MAX(version_num), 0) AS mv FROM do_report_history WHERE unit_name = %s",
+            (snap["unit_name"],),
+        )
+        next_ver = int(max_ver_row["mv"] or 0) + 1
+        db.execute(
+            """
+            INSERT INTO do_report_history (
+                report_id, unit_name, file_name, file_size, sheet_name, report_date,
+                is_aggregate, version_num, action, notes, sku_count, neg_count,
+                total_do, total_do_qty, total_sr, total_sr_qty,
+                total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, 'restored', %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s
+            )
+            """,
+            (
+                rep_id, snap["unit_name"], snap["file_name"], snap["file_size"], snap["sheet_name"], snap["report_date"],
+                snap["is_aggregate"], next_ver, f"Restored from v{snap['version_num']} by {user['email']}",
+                snap["sku_count"], snap["neg_count"],
+                snap["total_do"], snap["total_do_qty"], snap["total_sr"], snap["total_sr_qty"],
+                snap["total_dc"], snap["total_dc_qty"], snap["net_do"], snap["net_qty"], snap["net_disc"],
+                bytes(snap["file_bytes"]), bytes(snap["rows_gzip"]),
+                user["id"], user["email"], now_val,
+            ),
+        )
+    log_visitor_event("restore", "file_history", {"fileName": snap["file_name"], "fromVersion": snap["version_num"]}, user=user)
     return jsonify({"ok": True})
 
 
@@ -721,9 +1487,9 @@ def api_admin_list_users():
     with DBConnection() as db:
         users = db.fetchall("""
             SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.created_at, u.last_login_at,
-                   COUNT(r.id) AS upload_count
+                   COUNT(h.id) AS upload_count
             FROM users u
-            LEFT JOIN do_reports r ON r.uploaded_by = u.id
+            LEFT JOIN do_report_history h ON h.uploaded_by = u.id AND h.action IN ('uploaded', 'replaced')
             GROUP BY u.id
             ORDER BY CASE u.role
                 WHEN 'super_admin' THEN 1
@@ -834,7 +1600,7 @@ def api_admin_delete_user(user_id: int):
     return jsonify({"ok": True})
 
 
-# Initialize database tables and seed Super Admin on module load (for gunicorn + local)
+# Initialize database tables and seed defaults on startup
 init_db()
 
 if __name__ == "__main__":
