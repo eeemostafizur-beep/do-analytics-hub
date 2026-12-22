@@ -38,6 +38,7 @@
     history: [],
     users: [],
     insights: null,
+    displayMode: localStorage.getItem("do_hub_display_mode") || "real_crore", // real_crore | real_abs | raw_1000
     selectedUnitIds: new Set(),
     activeView: "overview",
     filters: { ncgp: "ALL", company: "ALL", itemClass: "ALL", status: "ALL", search: "" },
@@ -74,7 +75,7 @@
 
   const $ = (id) => document.getElementById(id);
 
-  /* -------------------- Formatters -------------------- */
+  /* -------------------- Formatters & Value Scale -------------------- */
   const fmtNum = (val, decimals = 2) =>
     (Number(val) || 0).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
   const fmtSigned = (val, decimals = 2) => {
@@ -82,16 +83,75 @@
     return `${n > 0 ? "+" : ""}${fmtNum(n, decimals)}`;
   };
   const fmtInt = (val) => (Number(val) || 0).toLocaleString("en-US");
-  const fmtCompact = (val) => {
-    const n = Number(val) || 0;
-    const abs = Math.abs(n);
-    const sign = n < 0 ? "-" : "";
-    if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)}B`;
-    if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(2)}M`;
-    if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(1)}K`;
-    return fmtNum(n, 2);
+
+  const getScaleFactor = () => (state.displayMode === "raw_1000" ? 1 : 1000);
+  const scaleVal = (raw) => (Number(raw) || 0) * getScaleFactor();
+  const getScaleBadgeLabel = () =>
+    state.displayMode === "real_crore" ? "Real Value (Crore)" : state.displayMode === "real_abs" ? "Real Value (Absolute)" : "÷ 1,000 (Excel Raw)";
+
+  // Formats large monetary figures according to selected displayMode (Crore, Real Absolute, or Raw ÷1,000)
+  const fmtMoneySummary = (raw, signed = false) => {
+    const scaled = scaleVal(raw);
+    const prefix = signed && scaled > 0 ? "+" : "";
+    if (state.displayMode === "real_crore") {
+      const cr = scaled / 1e7;
+      const dec = cr !== 0 && Math.abs(cr) < 0.01 ? 4 : 2;
+      return `${prefix}${fmtNum(cr, dec)} Cr`;
+    }
+    if (state.displayMode === "real_abs") {
+      return `${prefix}${fmtNum(scaled, 0)}`;
+    }
+    return `${prefix}${fmtNum(scaled, 2)}`;
   };
-  const fmtSignedCompact = (val) => `${(Number(val) || 0) > 0 ? "+" : ""}${fmtCompact(val)}`;
+
+  // Formats item-level / exact table monetary amounts (Real Absolute when in Real modes, Raw ÷1,000 when in Raw mode)
+  const fmtMoneyItem = (raw, signed = false) => {
+    const scaled = scaleVal(raw);
+    const prefix = signed && scaled > 0 ? "+" : "";
+    if (state.displayMode === "raw_1000") {
+      return `${prefix}${fmtNum(scaled, 2)}`;
+    }
+    return `${prefix}${fmtNum(scaled, 0)}`;
+  };
+
+  // Formats quantities (Real pieces ×1,000 when in Real modes, Raw ÷1,000 when in Raw mode)
+  const fmtQty = (raw, signed = false) => {
+    const scaled = scaleVal(raw);
+    const prefix = signed && scaled > 0 ? "+" : "";
+    if (state.displayMode === "raw_1000") {
+      return `${prefix}${fmtNum(scaled, 2)}`;
+    }
+    return `${prefix}${fmtNum(scaled, 0)}`;
+  };
+
+  // Formats Chart.js axis ticks cleanly in active mode
+  const fmtChartAxis = (scaledVal) => {
+    const n = Number(scaledVal) || 0;
+    if (state.displayMode === "real_crore") {
+      const cr = n / 1e7;
+      return `${Number.isInteger(cr) ? fmtNum(cr, 0) : fmtNum(cr, 1)} Cr`;
+    }
+    if (state.displayMode === "real_abs") {
+      return fmtNum(n, 0);
+    }
+    return fmtNum(n, 0);
+  };
+
+  // Formats Chart.js tooltips showing both Crore and exact Absolute in Crore mode
+  const fmtChartTooltip = (scaledVal, signed = false) => {
+    const n = Number(scaledVal) || 0;
+    const prefix = signed && n > 0 ? "+" : "";
+    if (state.displayMode === "real_crore") {
+      const cr = n / 1e7;
+      const dec = cr !== 0 && Math.abs(cr) < 0.01 ? 4 : 2;
+      return `${prefix}${fmtNum(cr, dec)} Cr (${prefix}${fmtNum(n, 0)})`;
+    }
+    if (state.displayMode === "real_abs") {
+      return `${prefix}${fmtNum(n, 0)}`;
+    }
+    return `${prefix}${fmtNum(n, 2)} (÷1,000)`;
+  };
+
   const fmtPct = (num, denom) => (denom ? `${((num / denom) * 100).toFixed(1)}%` : "0.0%");
   const fmtDeltaPct = (curr, prev) => {
     if (!prev) return curr ? "New" : "0.0%";
@@ -617,7 +677,7 @@
           <span class="unit-dot" style="background:${u.color}"></span>
           <div class="unit-chip-info">
             <span class="unit-chip-name">${escapeHtml(u.name)}${u.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}</span>
-            <span class="unit-chip-meta">${fmtInt(u.summary.skus)} SKUs · Net DO: <strong class="${netClass}">${fmtCompact(u.summary.NET_DO)}</strong>${u.reportDate ? ` · ${escapeHtml(u.reportDate)}` : ""}</span>
+            <span class="unit-chip-meta">${fmtInt(u.summary.skus)} SKUs · Net DO: <strong class="${netClass}">${fmtMoneySummary(u.summary.NET_DO)}</strong>${u.reportDate ? ` · ${escapeHtml(u.reportDate)}` : ""}</span>
           </div>
         </div>`;
     }).join("");
@@ -625,24 +685,37 @@
 
   function renderKpis(rows) {
     const s = computeSummary(rows);
-    $("kpiGrossDo").textContent = fmtCompact(s.TOTAL_DO);
-    $("kpiGrossDo").title = fmtNum(s.TOTAL_DO);
-    $("kpiGrossQty").textContent = `Qty: ${fmtNum(s.TOTAL_DO_QTY, 2)}`;
-    $("kpiSr").textContent = fmtCompact(s.TOTAL_SR);
-    $("kpiSrSub").textContent = `${fmtPct(s.TOTAL_SR, s.TOTAL_DO)} of Gross · Qty ${fmtNum(s.TOTAL_SR_QTY, 2)}`;
-    $("kpiDc").textContent = fmtCompact(s.TOTAL_DC);
-    $("kpiDcSub").textContent = `${fmtPct(s.TOTAL_DC, s.TOTAL_DO)} of Gross · Qty ${fmtNum(s.TOTAL_DC_QTY, 2)}`;
-    $("kpiNetDo").textContent = fmtCompact(s.NET_DO);
+    const showAbsHint = state.displayMode === "real_crore";
+    $("kpiGrossDo").textContent = fmtMoneySummary(s.TOTAL_DO);
+    $("kpiGrossDo").title = `${fmtMoneyItem(s.TOTAL_DO)} (${getScaleBadgeLabel()})`;
+    $("kpiGrossQty").textContent = showAbsHint
+      ? `Abs: ${fmtMoneyItem(s.TOTAL_DO)} · Qty: ${fmtQty(s.TOTAL_DO_QTY)}`
+      : `Qty: ${fmtQty(s.TOTAL_DO_QTY)}`;
+
+    $("kpiSr").textContent = fmtMoneySummary(s.TOTAL_SR);
+    $("kpiSr").title = `${fmtMoneyItem(s.TOTAL_SR)} (${getScaleBadgeLabel()})`;
+    $("kpiSrSub").textContent = `${fmtPct(s.TOTAL_SR, s.TOTAL_DO)} of Gross · Qty ${fmtQty(s.TOTAL_SR_QTY)}`;
+
+    $("kpiDc").textContent = fmtMoneySummary(s.TOTAL_DC);
+    $("kpiDc").title = `${fmtMoneyItem(s.TOTAL_DC)} (${getScaleBadgeLabel()})`;
+    $("kpiDcSub").textContent = `${fmtPct(s.TOTAL_DC, s.TOTAL_DO)} of Gross · Qty ${fmtQty(s.TOTAL_DC_QTY)}`;
+
+    $("kpiNetDo").textContent = fmtMoneySummary(s.NET_DO);
+    $("kpiNetDo").title = `${fmtMoneyItem(s.NET_DO)} (${getScaleBadgeLabel()})`;
     $("kpiNetDo").className = `kpi-value ${s.NET_DO >= 0 ? "text-emerald" : "text-rose"}`;
-    $("kpiNetSub").textContent = `Net Qty: ${fmtNum(s.NET_QTY, 2)}`;
+    $("kpiNetSub").textContent = showAbsHint
+      ? `Abs: ${fmtMoneyItem(s.NET_DO)} · Net Qty: ${fmtQty(s.NET_QTY)}`
+      : `Net Qty: ${fmtQty(s.NET_QTY)}`;
+
     const realization = s.TOTAL_DO ? (s.NET_DO / s.TOTAL_DO) * 100 : 0;
     $("kpiRealization").textContent = `${realization.toFixed(1)}%`;
     $("kpiRealization").className = `kpi-value ${realization >= 0 ? "text-emerald" : "text-rose"}`;
-    $("kpiRealizationSub").textContent = `Avg Net DO/SKU: ${fmtNum(s.skus ? s.NET_DO / s.skus : 0, 2)}`;
+    $("kpiRealizationSub").textContent = `Avg Net DO/SKU: ${fmtMoneyItem(s.skus ? s.NET_DO / s.skus : 0)}`;
+
     $("kpiRows").textContent = fmtInt(s.skus);
     $("kpiNegCount").textContent = `${fmtInt(s.negCount)} negative Net DO (${fmtPct(s.negCount, s.skus)})`;
     const activeNames = state.units.filter((u) => state.selectedUnitIds.has(u.id)).map((u) => u.name);
-    $("badgeWaterfallScope").textContent = activeNames.length ? activeNames.join(" + ") : "No Unit Selected";
+    $("badgeWaterfallScope").textContent = activeNames.length ? `${activeNames.join(" + ")} · ${getScaleBadgeLabel()}` : "No Unit Selected";
   }
 
   function renderOverviewCharts(activeRows) {
@@ -657,16 +730,16 @@
       data: {
         labels: unitStats.map((x) => x.unit.name),
         datasets: [
-          { label: "Gross DO", data: unitStats.map((x) => x.sum.TOTAL_DO), backgroundColor: "#2563eb", borderRadius: 5 },
-          { label: "Delivery / DC", data: unitStats.map((x) => x.sum.TOTAL_DC), backgroundColor: "#6366f1", borderRadius: 5 },
-          { label: "Sales Return", data: unitStats.map((x) => x.sum.TOTAL_SR), backgroundColor: "#f59e0b", borderRadius: 5 },
-          { label: "Net DO", data: unitStats.map((x) => x.sum.NET_DO), backgroundColor: unitStats.map((x) => (x.sum.NET_DO >= 0 ? "#10b981" : "#ef4444")), borderRadius: 5 }
+          { label: "Gross DO", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_DO)), backgroundColor: "#2563eb", borderRadius: 5 },
+          { label: "Delivery / DC", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_DC)), backgroundColor: "#6366f1", borderRadius: 5 },
+          { label: "Sales Return", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_SR)), backgroundColor: "#f59e0b", borderRadius: 5 },
+          { label: "Net DO", data: unitStats.map((x) => scaleVal(x.sum.NET_DO)), backgroundColor: unitStats.map((x) => (x.sum.NET_DO >= 0 ? "#10b981" : "#ef4444")), borderRadius: 5 }
         ]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { position: "bottom", labels: { boxWidth: 11, padding: 14 } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}` } } },
-        scales: { y: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 11, padding: 14 } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtChartTooltip(ctx.parsed.y)}` } } },
+        scales: { y: { ticks: { callback: (v) => fmtChartAxis(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
       }
     });
 
@@ -678,15 +751,15 @@
         labels: ["Gross DO", "Sales Return (-)", "Delivery / DC (-)", "Net Discount (-)", "Net DO"],
         datasets: [{
           label: "Value",
-          data: [activeSum.TOTAL_DO, -activeSum.TOTAL_SR, -activeSum.TOTAL_DC, -activeSum.NET_DISC, activeSum.NET_DO],
+          data: [scaleVal(activeSum.TOTAL_DO), -scaleVal(activeSum.TOTAL_SR), -scaleVal(activeSum.TOTAL_DC), -scaleVal(activeSum.NET_DISC), scaleVal(activeSum.NET_DO)],
           backgroundColor: ["#2563eb", "#f59e0b", "#6366f1", "#94a3b8", activeSum.NET_DO >= 0 ? "#10b981" : "#ef4444"],
           borderRadius: 6
         }]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => fmtNum(ctx.parsed.y) } } },
-        scales: { y: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => fmtChartTooltip(ctx.parsed.y) } } },
+        scales: { y: { ticks: { callback: (v) => fmtChartAxis(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
       }
     });
 
@@ -700,7 +773,7 @@
       type: "bar",
       data: {
         labels: topNcgp.map((x) => x[0]),
-        datasets: [{ label: metric.replace("_", " "), data: topNcgp.map((x) => x[1]), backgroundColor: topNcgp.map((x) => (x[1] >= 0 ? "#2563eb" : "#ef4444")), borderRadius: 5 }]
+        datasets: [{ label: metric.replace("_", " "), data: topNcgp.map((x) => scaleVal(x[1])), backgroundColor: topNcgp.map((x) => (x[1] >= 0 ? "#2563eb" : "#ef4444")), borderRadius: 5 }]
       },
       options: {
         indexAxis: "y", responsive: true, maintainAspectRatio: false,
@@ -712,8 +785,8 @@
           state.explorerPage = 1;
           renderAll();
         },
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `${fmtNum(ctx.parsed.x)} (click to filter)` } } },
-        scales: { x: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } }, y: { grid: { display: false } } }
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `${fmtChartTooltip(ctx.parsed.x)} (click to filter)` } } },
+        scales: { x: { ticks: { callback: (v) => fmtChartAxis(v) }, grid: { color: "#f1f5f9" } }, y: { grid: { display: false } } }
       }
     });
 
@@ -731,15 +804,15 @@
       data: {
         labels: compArr.map((x) => `Co. ${x[0]}`),
         datasets: [
-          { label: "Gross DO", data: compArr.map((x) => x[1].gross), backgroundColor: "#2563eb", borderRadius: 5 },
-          { label: "Delivery / DC", data: compArr.map((x) => x[1].dc), backgroundColor: "#6366f1", borderRadius: 5 },
-          { label: "Net DO", data: compArr.map((x) => x[1].net), backgroundColor: compArr.map((x) => (x[1].net >= 0 ? "#10b981" : "#ef4444")), borderRadius: 5 }
+          { label: "Gross DO", data: compArr.map((x) => scaleVal(x[1].gross)), backgroundColor: "#2563eb", borderRadius: 5 },
+          { label: "Delivery / DC", data: compArr.map((x) => scaleVal(x[1].dc)), backgroundColor: "#6366f1", borderRadius: 5 },
+          { label: "Net DO", data: compArr.map((x) => scaleVal(x[1].net)), backgroundColor: compArr.map((x) => (x[1].net >= 0 ? "#10b981" : "#ef4444")), borderRadius: 5 }
         ]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { position: "bottom", labels: { boxWidth: 11, padding: 14 } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}` } } },
-        scales: { y: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 11, padding: 14 } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtChartTooltip(ctx.parsed.y)}` } } },
+        scales: { y: { ticks: { callback: (v) => fmtChartAxis(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
       }
     });
   }
@@ -756,11 +829,11 @@
     const topNeg = items.filter((x) => x.NET_DO < 0).sort((a, b) => a.NET_DO - b.NET_DO).slice(0, 10);
 
     $("tableTopPos").querySelector("tbody").innerHTML = topPos.length
-      ? topPos.map((r) => `<tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}"><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td><td>${escapeHtml(r.NCGP_NAME)}</td><td class="num">${fmtNum(r.TOTAL_DO)}</td><td class="num"><span class="pill-pos">${fmtNum(r.NET_DO)}</span></td><td class="num">${fmtNum(r.NET_QTY, 2)}</td></tr>`).join("")
+      ? topPos.map((r) => `<tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}"><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td><td>${escapeHtml(r.NCGP_NAME)}</td><td class="num">${fmtMoneyItem(r.TOTAL_DO)}</td><td class="num"><span class="pill-pos">${fmtMoneyItem(r.NET_DO)}</span></td><td class="num">${fmtQty(r.NET_QTY)}</td></tr>`).join("")
       : `<tr><td colspan="5" class="hint-text">No positive Net DO items.</td></tr>`;
 
     $("tableTopNeg").querySelector("tbody").innerHTML = topNeg.length
-      ? topNeg.map((r) => `<tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}"><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td><td>${escapeHtml(r.NCGP_NAME)}</td><td class="num">${fmtNum(r.TOTAL_DO)}</td><td class="num">${fmtNum(r.TOTAL_DC + r.TOTAL_SR)}</td><td class="num"><span class="pill-neg">${fmtNum(r.NET_DO)}</span></td></tr>`).join("")
+      ? topNeg.map((r) => `<tr class="clickable" data-drill-item="${escapeHtml(r.ITEM_ID)}"><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td><td>${escapeHtml(r.NCGP_NAME)}</td><td class="num">${fmtMoneyItem(r.TOTAL_DO)}</td><td class="num">${fmtMoneyItem(r.TOTAL_DC + r.TOTAL_SR)}</td><td class="num"><span class="pill-neg">${fmtMoneyItem(r.NET_DO)}</span></td></tr>`).join("")
       : `<tr><td colspan="5" class="hint-text">No negative Net DO items.</td></tr>`;
   }
 
@@ -773,11 +846,11 @@
       <tr>
         <td><span class="unit-mini-badge"><span class="unit-dot" style="background:${unit.color}"></span>${escapeHtml(unit.name)}</span>${unit.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}</td>
         <td class="hint-text">${escapeHtml([unit.sheetName, unit.reportDate].filter(Boolean).join(" · ") || "—")}</td>
-        <td class="num">${fmtInt(sum.skus)}</td><td class="num">${fmtNum(sum.TOTAL_DO)}</td>
-        <td class="num">${fmtNum(sum.TOTAL_SR)}</td><td class="num">${fmtPct(sum.TOTAL_SR, sum.TOTAL_DO)}</td>
-        <td class="num">${fmtNum(sum.TOTAL_DC)}</td><td class="num">${fmtPct(sum.TOTAL_DC, sum.TOTAL_DO)}</td>
-        <td class="num"><span class="${sum.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtNum(sum.NET_DO)}</span></td>
-        <td class="num">${fmtNum(sum.NET_QTY, 2)}</td>
+        <td class="num">${fmtInt(sum.skus)}</td><td class="num">${fmtMoneySummary(sum.TOTAL_DO)}</td>
+        <td class="num">${fmtMoneySummary(sum.TOTAL_SR)}</td><td class="num">${fmtPct(sum.TOTAL_SR, sum.TOTAL_DO)}</td>
+        <td class="num">${fmtMoneySummary(sum.TOTAL_DC)}</td><td class="num">${fmtPct(sum.TOTAL_DC, sum.TOTAL_DO)}</td>
+        <td class="num"><span class="${sum.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(sum.NET_DO)}</span></td>
+        <td class="num">${fmtQty(sum.NET_QTY)}</td>
       </tr>`).join("");
 
     if (agg && subs.length > 0) {
@@ -791,16 +864,18 @@
         TOTAL_DC: agg.sum.TOTAL_DC - subTot.TOTAL_DC, NET_DO: agg.sum.NET_DO - subTot.NET_DO, NET_QTY: agg.sum.NET_QTY - subTot.NET_QTY
       };
       html += `
-        <tr class="row-total"><td>Uploaded Sub-Units Combined (${subs.length})</td><td>—</td><td class="num">${fmtInt(subTot.skus)}</td><td class="num">${fmtNum(subTot.TOTAL_DO)}</td><td class="num">${fmtNum(subTot.TOTAL_SR)}</td><td class="num">${fmtPct(subTot.TOTAL_SR, subTot.TOTAL_DO)}</td><td class="num">${fmtNum(subTot.TOTAL_DC)}</td><td class="num">${fmtPct(subTot.TOTAL_DC, subTot.TOTAL_DO)}</td><td class="num">${fmtNum(subTot.NET_DO)}</td><td class="num">${fmtNum(subTot.NET_QTY, 2)}</td></tr>
-        <tr><td><strong>Other Units Gap</strong> <span class="hint-text">(${escapeHtml(agg.unit.name)} − Sub-Units)</span></td><td>—</td><td class="num">—</td><td class="num">${fmtNum(gap.TOTAL_DO)}</td><td class="num">${fmtNum(gap.TOTAL_SR)}</td><td class="num">${fmtPct(gap.TOTAL_SR, gap.TOTAL_DO)}</td><td class="num">${fmtNum(gap.TOTAL_DC)}</td><td class="num">${fmtPct(gap.TOTAL_DC, gap.TOTAL_DO)}</td><td class="num"><strong>${fmtNum(gap.NET_DO)}</strong></td><td class="num">${fmtNum(gap.NET_QTY, 2)}</td></tr>`;
+        <tr class="row-total"><td>Uploaded Sub-Units Combined (${subs.length})</td><td>—</td><td class="num">${fmtInt(subTot.skus)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_SR)}</td><td class="num">${fmtPct(subTot.TOTAL_SR, subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_DC)}</td><td class="num">${fmtPct(subTot.TOTAL_DC, subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.NET_DO)}</td><td class="num">${fmtQty(subTot.NET_QTY)}</td></tr>
+        <tr><td><strong>Other Units Gap</strong> <span class="hint-text">(${escapeHtml(agg.unit.name)} − Sub-Units)</span></td><td>—</td><td class="num">—</td><td class="num">${fmtMoneySummary(gap.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(gap.TOTAL_SR)}</td><td class="num">${fmtPct(gap.TOTAL_SR, gap.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(gap.TOTAL_DC)}</td><td class="num">${fmtPct(gap.TOTAL_DC, gap.TOTAL_DO)}</td><td class="num"><strong>${fmtMoneySummary(gap.NET_DO)}</strong></td><td class="num">${fmtQty(gap.NET_QTY)}</td></tr>`;
       $("allGapNote").classList.remove("hidden");
-      $("allGapNote").innerHTML = `<strong>Reconciliation insight:</strong> Uploaded sub-units (${subs.map((s) => escapeHtml(s.unit.name)).join(" + ")}) account for <strong>${fmtPct(subTot.TOTAL_DO, agg.sum.TOTAL_DO)}</strong> of ${escapeHtml(agg.unit.name)}'s Gross DO. Remaining <strong>${fmtNum(gap.TOTAL_DO)}</strong> Gross DO (<strong>${fmtNum(gap.NET_DO)}</strong> Net DO) comes from other units.`;
+      $("allGapNote").innerHTML = `<strong>Reconciliation insight:</strong> Uploaded sub-units (${subs.map((s) => escapeHtml(s.unit.name)).join(" + ")}) account for <strong>${fmtPct(subTot.TOTAL_DO, agg.sum.TOTAL_DO)}</strong> of ${escapeHtml(agg.unit.name)}'s Gross DO. Remaining <strong>${fmtMoneySummary(gap.TOTAL_DO)}</strong> Gross DO (<strong>${fmtMoneySummary(gap.NET_DO)}</strong> Net DO) comes from other units.`;
     } else {
       $("allGapNote").classList.add("hidden");
     }
     $("tableUnitSummary").querySelector("tbody").innerHTML = html;
 
     const groupBy = state.compareGroupBy, metric = state.compareMetric;
+    const isQtyMetric = metric === "NET_QTY";
+    const fmtCell = (v) => isQtyMetric ? fmtQty(v) : (groupBy === "ITEM_ID" ? fmtMoneyItem(v) : fmtMoneySummary(v));
     const matrix = new Map();
     for (const u of state.units) {
       for (const r of u.rows.filter(matchesCommonFilters)) {
@@ -820,9 +895,9 @@
           let gapHtml = "";
           if (showGapCol) {
             const gVal = (row.vals[agg.unit.id] || 0) - subs.reduce((acc, s) => acc + (row.vals[s.unit.id] || 0), 0);
-            gapHtml = `<td class="num ${gVal < 0 ? "text-rose" : ""}">${fmtNum(gVal)}</td>`;
+            gapHtml = `<td class="num ${gVal < 0 ? "text-rose" : ""}">${fmtCell(gVal)}</td>`;
           }
-          return `<tr><td class="item-cell"><span class="item-title" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span>${row.subLabel ? `<span class="item-code">${escapeHtml(row.subLabel)}</span>` : ""}</td>${state.units.map((u) => { const v = row.vals[u.id] || 0; return `<td class="num ${v < 0 ? "text-rose" : v === 0 ? "hint-text" : ""}">${v === 0 ? "—" : fmtNum(v)}</td>`; }).join("")}${gapHtml}</tr>`;
+          return `<tr><td class="item-cell"><span class="item-title" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span>${row.subLabel ? `<span class="item-code">${escapeHtml(row.subLabel)}</span>` : ""}</td>${state.units.map((u) => { const v = row.vals[u.id] || 0; return `<td class="num ${v < 0 ? "text-rose" : v === 0 ? "hint-text" : ""}">${v === 0 ? "—" : fmtCell(v)}</td>`; }).join("")}${gapHtml}</tr>`;
         }).join("")
       : `<tr><td colspan="${state.units.length + 2}" class="hint-text">No matching records.</td></tr>`;
   }
@@ -840,7 +915,7 @@
     list.sort((a, b) => (typeof a[col] === "string" ? a[col].localeCompare(b[col]) : a[col] - b[col]) * (dir === "asc" ? 1 : -1));
     $("tablePivot").querySelectorAll("thead th[data-sort]").forEach((th) => { th.classList.remove("sorted-asc", "sorted-desc"); if (th.dataset.sort === col) th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc"); });
     $("tablePivot").querySelector("tbody").innerHTML = list.length
-      ? list.map((g) => `<tr class="clickable" data-pivot-key="${escapeHtml(g.key)}"><td><strong>${escapeHtml(g.key)}</strong></td><td class="num">${fmtInt(g.skus)}</td><td class="num">${fmtNum(g.TOTAL_DO)}</td><td class="num">${fmtNum(g.TOTAL_DO_QTY, 2)}</td><td class="num">${fmtNum(g.TOTAL_SR)}</td><td class="num">${g.srPct.toFixed(1)}%</td><td class="num">${fmtNum(g.TOTAL_DC)}</td><td class="num">${g.dcPct.toFixed(1)}%</td><td class="num"><span class="${g.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtNum(g.NET_DO)}</span></td><td class="num">${fmtNum(g.NET_QTY, 2)}</td></tr>`).join("")
+      ? list.map((g) => `<tr class="clickable" data-pivot-key="${escapeHtml(g.key)}"><td><strong>${escapeHtml(g.key)}</strong></td><td class="num">${fmtInt(g.skus)}</td><td class="num">${fmtMoneySummary(g.TOTAL_DO)}</td><td class="num">${fmtQty(g.TOTAL_DO_QTY)}</td><td class="num">${fmtMoneySummary(g.TOTAL_SR)}</td><td class="num">${g.srPct.toFixed(1)}%</td><td class="num">${fmtMoneySummary(g.TOTAL_DC)}</td><td class="num">${g.dcPct.toFixed(1)}%</td><td class="num"><span class="${g.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(g.NET_DO)}</span></td><td class="num">${fmtQty(g.NET_QTY)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="hint-text">No groups match filters.</td></tr>`;
   }
 
@@ -854,7 +929,7 @@
     const start = (state.explorerPage - 1) * pageSize;
     const pageRows = sorted.slice(start, start + pageSize);
 
-    $("explorerMeta").textContent = sorted.length ? `Showing ${fmtInt(start + 1)}–${fmtInt(Math.min(start + pageSize, sorted.length))} of ${fmtInt(sorted.length)} filtered items` : "Showing 0 items";
+    $("explorerMeta").textContent = sorted.length ? `Showing ${fmtInt(start + 1)}–${fmtInt(Math.min(start + pageSize, sorted.length))} of ${fmtInt(sorted.length)} filtered items (${getScaleBadgeLabel()})` : "Showing 0 items";
     $("pageInfo").textContent = `Page ${state.explorerPage} of ${totalPages}`;
     $("btnPrevPage").disabled = state.explorerPage <= 1;
     $("btnNextPage").disabled = state.explorerPage >= totalPages;
@@ -862,7 +937,7 @@
     $("tableExplorer").querySelectorAll("thead th[data-sort]").forEach((th) => { th.classList.remove("sorted-asc", "sorted-desc"); if (th.dataset.sort === col) th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc"); });
     const colorByUnit = new Map(state.units.map((u) => [u.name, u.color]));
     $("tableExplorer").querySelector("tbody").innerHTML = pageRows.length
-      ? pageRows.map((r) => `<tr><td><span class="unit-mini-badge"><span class="unit-dot" style="background:${colorByUnit.get(r.unit) || "#64748b"}"></span>${escapeHtml(r.unit)}</span></td><td><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span></td><td>${escapeHtml(r.NCGP_NAME)}</td><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_CLASS_NAME)}">${escapeHtml(r.ITEM_CLASS_NAME)}</span></td><td>${escapeHtml(r.ITEM_COMPANY)}</td><td class="num">${fmtNum(r.TOTAL_DO)}</td><td class="num">${fmtNum(r.TOTAL_SR)}</td><td class="num">${fmtNum(r.TOTAL_DC)}</td><td class="num"><span class="${r.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtNum(r.NET_DO)}</span></td><td class="num">${fmtNum(r.NET_QTY, 2)}</td></tr>`).join("")
+      ? pageRows.map((r) => `<tr><td><span class="unit-mini-badge"><span class="unit-dot" style="background:${colorByUnit.get(r.unit) || "#64748b"}"></span>${escapeHtml(r.unit)}</span></td><td><span class="item-code">${escapeHtml(r.ITEM_ID)}</span></td><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_NAME)}">${escapeHtml(r.ITEM_NAME)}</span></td><td>${escapeHtml(r.NCGP_NAME)}</td><td class="item-cell"><span class="item-title" title="${escapeHtml(r.ITEM_CLASS_NAME)}">${escapeHtml(r.ITEM_CLASS_NAME)}</span></td><td>${escapeHtml(r.ITEM_COMPANY)}</td><td class="num">${fmtMoneyItem(r.TOTAL_DO)}</td><td class="num">${fmtMoneyItem(r.TOTAL_SR)}</td><td class="num">${fmtMoneyItem(r.TOTAL_DC)}</td><td class="num"><span class="${r.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneyItem(r.NET_DO)}</span></td><td class="num">${fmtQty(r.NET_QTY)}</td></tr>`).join("")
       : `<tr><td colspan="11" class="hint-text">No items match filters.</td></tr>`;
   }
 
@@ -881,7 +956,7 @@
               <td><strong>${escapeHtml(u.fileName)}</strong></td>
               <td class="hint-text">${escapeHtml([u.sheetName, u.reportDate].filter(Boolean).join(" · ") || "—")}</td>
               <td class="num">${fmtInt(u.summary.skus)}</td>
-              <td class="num"><span class="${u.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtCompact(u.summary.NET_DO)}</span></td>
+              <td class="num"><span class="${u.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(u.summary.NET_DO)}</span></td>
               <td class="num">${fmtBytes(u.fileSize)}</td>
               <td class="hint-text">${escapeHtml(u.uploadedByEmail || "—")}</td>
               <td class="hint-text">${escapeHtml(fmtDateTime(u.uploadedAt))}</td>
@@ -928,7 +1003,7 @@
             <td class="item-cell"><span class="item-title" title="${escapeHtml(h.fileName)}">${escapeHtml(h.fileName)}</span></td>
             <td class="hint-text">${escapeHtml([h.sheetName, h.reportDate].filter(Boolean).join(" · ") || "—")}</td>
             <td class="num">${fmtInt(h.summary.skus)}</td>
-            <td class="num"><span class="${h.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtCompact(h.summary.NET_DO)}</span></td>
+            <td class="num"><span class="${h.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(h.summary.NET_DO)}</span></td>
             <td class="hint-text">${escapeHtml(h.uploadedByEmail || "—")}</td>
             <td>
               <div class="hint-text">${escapeHtml(fmtDateTime(h.uploadedAt))}</div>
@@ -1025,21 +1100,21 @@
     const pSum = computeSummary(prevRows);
     const cSum = computeSummary(currRows);
 
-    const setDeltaKpi = (valId, subId, curr, prev, invertGood = false) => {
+    const setDeltaKpi = (valId, subId, curr, prev, invertGood = false, isQty = false) => {
       const diff = curr - prev;
       const el = $(valId);
-      el.textContent = fmtSignedCompact(diff);
-      el.title = `Current ${fmtNum(curr)} vs Previous ${fmtNum(prev)} (Δ ${fmtSigned(diff)})`;
+      el.textContent = isQty ? fmtQty(diff, true) : fmtMoneySummary(diff, true);
+      el.title = `Current ${isQty ? fmtQty(curr) : fmtMoneyItem(curr)} vs Previous ${isQty ? fmtQty(prev) : fmtMoneyItem(prev)}`;
       const isGood = invertGood ? diff <= 0 : diff >= 0;
       el.className = `kpi-value ${diff === 0 ? "" : isGood ? "text-emerald" : "text-rose"}`;
-      $(subId).textContent = `${fmtDeltaPct(curr, prev)} (${fmtCompact(prev)} → ${fmtCompact(curr)})`;
+      $(subId).textContent = `${fmtDeltaPct(curr, prev)} (${isQty ? fmtQty(prev) : fmtMoneySummary(prev)} → ${isQty ? fmtQty(curr) : fmtMoneySummary(curr)})`;
     };
 
     setDeltaKpi("cmpGrossDelta", "cmpGrossSub", cSum.TOTAL_DO, pSum.TOTAL_DO);
     setDeltaKpi("cmpSrDelta", "cmpSrSub", cSum.TOTAL_SR, pSum.TOTAL_SR, true);
     setDeltaKpi("cmpDcDelta", "cmpDcSub", cSum.TOTAL_DC, pSum.TOTAL_DC);
     setDeltaKpi("cmpNetDelta", "cmpNetSub", cSum.NET_DO, pSum.NET_DO);
-    setDeltaKpi("cmpQtyDelta", "cmpQtySub", cSum.NET_QTY, pSum.NET_QTY);
+    setDeltaKpi("cmpQtyDelta", "cmpQtySub", cSum.NET_QTY, pSum.NET_QTY, false, true);
 
     const prevSkus = new Set(prevRows.map((r) => r.ITEM_ID));
     const currSkus = new Set(currRows.map((r) => r.ITEM_ID));
@@ -1051,7 +1126,7 @@
 
     const prevLabel = `${prevSnap.name} v${prevSnap.versionNum}${prevSnap.reportDate ? ` (${prevSnap.reportDate})` : ""}`;
     const currLabel = `${currSnap.name} v${currSnap.versionNum}${currSnap.reportDate ? ` (${currSnap.reportDate})` : ""}`;
-    $("cmpChartLabels").textContent = `A: ${prevLabel}  vs  B: ${currLabel}`;
+    $("cmpChartLabels").textContent = `A: ${prevLabel}  vs  B: ${currLabel} · ${getScaleBadgeLabel()}`;
 
     // Chart 1: Previous vs Current Totals
     destroyChart("cmpTotals");
@@ -1060,14 +1135,14 @@
       data: {
         labels: ["Gross DO", "Sales Return", "Delivery / DC", "Net DO"],
         datasets: [
-          { label: `Previous (A): ${prevLabel}`, data: [pSum.TOTAL_DO, pSum.TOTAL_SR, pSum.TOTAL_DC, pSum.NET_DO], backgroundColor: "#94a3b8", borderRadius: 5 },
-          { label: `Current (B): ${currLabel}`, data: [cSum.TOTAL_DO, cSum.TOTAL_SR, cSum.TOTAL_DC, cSum.NET_DO], backgroundColor: "#2563eb", borderRadius: 5 }
+          { label: `Previous (A): ${prevLabel}`, data: [scaleVal(pSum.TOTAL_DO), scaleVal(pSum.TOTAL_SR), scaleVal(pSum.TOTAL_DC), scaleVal(pSum.NET_DO)], backgroundColor: "#94a3b8", borderRadius: 5 },
+          { label: `Current (B): ${currLabel}`, data: [scaleVal(cSum.TOTAL_DO), scaleVal(cSum.TOTAL_SR), scaleVal(cSum.TOTAL_DC), scaleVal(cSum.NET_DO)], backgroundColor: "#2563eb", borderRadius: 5 }
         ]
       },
       options: {
         responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { position: "bottom", labels: { boxWidth: 11 } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}` } } },
-        scales: { y: { ticks: { callback: (v) => fmtCompact(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 11 } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtChartTooltip(ctx.parsed.y)}` } } },
+        scales: { y: { ticks: { callback: (v) => fmtChartAxis(v) }, grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } }
       }
     });
 
@@ -1084,15 +1159,15 @@
         labels: bVar.map((x) => x.label),
         datasets: [{
           label: "Δ Net DO",
-          data: bVar.map((x) => x.netDelta),
+          data: bVar.map((x) => scaleVal(x.netDelta)),
           backgroundColor: bVar.map((x) => (x.netDelta >= 0 ? "#10b981" : "#ef4444")),
           borderRadius: 5
         }]
       },
       options: {
         indexAxis: "y", responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `Δ Net DO: ${fmtSigned(ctx.parsed.x)}` } } },
-        scales: { x: { ticks: { callback: (v) => fmtSignedCompact(v) }, grid: { color: "#f1f5f9" } }, y: { grid: { display: false } } }
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `Δ Net DO: ${fmtChartTooltip(ctx.parsed.x, true)}` } } },
+        scales: { x: { ticks: { callback: (v) => fmtChartAxis(v) }, grid: { color: "#f1f5f9" } }, y: { grid: { display: false } } }
       }
     });
 
@@ -1153,18 +1228,19 @@
       return `<span class="pill-muted">Unchanged</span>`;
     };
 
+    const fmtVarVal = (v, signed = false) => (mode === "ITEM_ID" ? fmtMoneyItem(v, signed) : fmtMoneySummary(v, signed));
     $("tableVariance").querySelector("tbody").innerHTML = shown.length
       ? shown.map((x) => `
           <tr>
             <td class="item-cell"><span class="item-title" title="${escapeHtml(x.label)}">${escapeHtml(x.label)}</span>${x.subLabel ? `<span class="item-code">${escapeHtml(x.subLabel)}</span>` : ""}</td>
             <td>${statusBadge(x.status)}</td>
-            <td class="num">${fmtNum(x.pGross)}</td>
-            <td class="num">${fmtNum(x.cGross)}</td>
-            <td class="num">${fmtNum(x.pNet)}</td>
-            <td class="num">${fmtNum(x.cNet)}</td>
-            <td class="num"><span class="${x.netDelta >= 0 ? "pill-pos" : "pill-neg"}">${fmtSigned(x.netDelta)}</span></td>
+            <td class="num">${fmtVarVal(x.pGross)}</td>
+            <td class="num">${fmtVarVal(x.cGross)}</td>
+            <td class="num">${fmtVarVal(x.pNet)}</td>
+            <td class="num">${fmtVarVal(x.cNet)}</td>
+            <td class="num"><span class="${x.netDelta >= 0 ? "pill-pos" : "pill-neg"}">${fmtVarVal(x.netDelta, true)}</span></td>
             <td class="num">${fmtDeltaPct(x.cNet, x.pNet)}</td>
-            <td class="num ${x.qtyDelta < 0 ? "text-rose" : x.qtyDelta > 0 ? "text-emerald" : ""}">${fmtSigned(x.qtyDelta, 2)}</td>
+            <td class="num ${x.qtyDelta < 0 ? "text-rose" : x.qtyDelta > 0 ? "text-emerald" : ""}">${fmtQty(x.qtyDelta, true)}</td>
           </tr>`).join("")
       : `<tr><td colspan="9" class="hint-text">No matching variance rows.</td></tr>`;
   }
@@ -1172,18 +1248,20 @@
   function exportVarianceExcel() {
     const rows = state.histCompare.lastVarianceRows;
     if (!rows.length || typeof XLSX === "undefined") { toast("No variance data to export.", true); return; }
+    const f = getScaleFactor();
+    const tag = f === 1000 ? "Real" : "Div1000";
     const data = rows.map((x) => ({
-      KEY: x.key, NAME: x.label, STATUS: x.status,
-      PREV_GROSS_DO: x.pGross, CURR_GROSS_DO: x.cGross, DELTA_GROSS_DO: x.cGross - x.pGross,
-      PREV_NET_DO: x.pNet, CURR_NET_DO: x.cNet, DELTA_NET_DO: x.netDelta,
-      PREV_NET_QTY: x.pQty, CURR_NET_QTY: x.cQty, DELTA_NET_QTY: x.qtyDelta
+      KEY: x.key, NAME: x.label, STATUS: x.status, SCALE: getScaleBadgeLabel(),
+      PREV_GROSS_DO: x.pGross * f, CURR_GROSS_DO: x.cGross * f, DELTA_GROSS_DO: (x.cGross - x.pGross) * f,
+      PREV_NET_DO: x.pNet * f, CURR_NET_DO: x.cNet * f, DELTA_NET_DO: x.netDelta * f,
+      PREV_NET_QTY: x.pQty * f, CURR_NET_QTY: x.cQty * f, DELTA_NET_QTY: x.qtyDelta * f
     }));
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Variance_Report");
-    XLSX.writeFile(wb, `DO_Variance_Comparison_${new Date().toISOString().slice(0, 10)}.xlsx`);
-    trackEvent("export", "history-compare", { format: "xlsx", rows: data.length });
-    toast(`Exported ${fmtInt(data.length)} variance rows to Excel.`);
+    XLSX.writeFile(wb, `DO_Variance_${tag}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    trackEvent("export", "history-compare", { format: "xlsx", rows: data.length, scale: tag });
+    toast(`Exported ${fmtInt(data.length)} variance rows (${getScaleBadgeLabel()}) to Excel.`);
   }
 
   /* -------------------- View 7: Visitor Insights -------------------- */
@@ -1354,31 +1432,33 @@
   function exportFiltered(format = "xlsx") {
     const rows = getActiveFilteredRows();
     if (!rows.length) { toast("Nothing to export for current filters.", true); return; }
+    const f = getScaleFactor();
+    const tag = f === 1000 ? "Real" : "Div1000";
     const exportData = rows.map((r) => ({
       UNIT: r.unit, ITEM_ID: r.ITEM_ID, ITEM_NAME: r.ITEM_NAME,
       ITEM_CLASS_NAME: r.ITEM_CLASS_NAME, ITEM_CLASS_ID: r.ITEM_CLASS_ID,
       NCGP_NAME: r.NCGP_NAME, ITEM_COMPANY: r.ITEM_COMPANY,
-      TOTAL_DO: r.TOTAL_DO, TOTAL_DO_QTY: r.TOTAL_DO_QTY,
-      TOTAL_SR: r.TOTAL_SR, TOTAL_SR_QTY: r.TOTAL_SR_QTY,
-      TOTAL_DC: r.TOTAL_DC, TOTAL_DC_QTY: r.TOTAL_DC_QTY,
-      DO: r.DO, NET_QTY: r.NET_QTY, NET_DISC: r.NET_DISC, NET_DO: r.NET_DO
+      TOTAL_DO: r.TOTAL_DO * f, TOTAL_DO_QTY: r.TOTAL_DO_QTY * f,
+      TOTAL_SR: r.TOTAL_SR * f, TOTAL_SR_QTY: r.TOTAL_SR_QTY * f,
+      TOTAL_DC: r.TOTAL_DC * f, TOTAL_DC_QTY: r.TOTAL_DC_QTY * f,
+      DO: r.DO * f, NET_QTY: r.NET_QTY * f, NET_DISC: r.NET_DISC * f, NET_DO: r.NET_DO * f
     }));
     const stamp = new Date().toISOString().slice(0, 10);
     if (format === "xlsx" && typeof XLSX !== "undefined") {
       const ws = XLSX.utils.json_to_sheet(exportData);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Filtered_DO");
-      XLSX.writeFile(wb, `DO_Analysis_Export_${stamp}.xlsx`);
+      XLSX.writeFile(wb, `DO_Analysis_${tag}_${stamp}.xlsx`);
     } else {
       const headers = Object.keys(exportData[0]);
       const csv = [headers.join(","), ...exportData.map((row) => headers.map((h) => { const v = String(row[h] ?? ""); return /[,"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(","))].join("\n");
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = `DO_Analysis_Export_${stamp}.csv`; a.click();
+      const a = document.createElement("a"); a.href = url; a.download = `DO_Analysis_${tag}_${stamp}.csv`; a.click();
       URL.revokeObjectURL(url);
     }
-    trackEvent("export", state.activeView, { format, rows: rows.length });
-    toast(`Exported ${fmtInt(rows.length)} rows to ${format.toUpperCase()}.`);
+    trackEvent("export", state.activeView, { format, rows: rows.length, scale: tag });
+    toast(`Exported ${fmtInt(rows.length)} rows (${getScaleBadgeLabel()}) to ${format.toUpperCase()}.`);
   }
 
   /* -------------------- Modals & Event Wiring -------------------- */
@@ -1462,6 +1542,22 @@
     window.addEventListener("drop", (e) => { if (!state.user || !canUpload()) return; e.preventDefault(); dragDepth = 0; $("dragOverlay").classList.add("hidden"); if (e.dataTransfer?.files?.length) ingestAndUploadFiles(e.dataTransfer.files); });
 
     // Topbar
+    const syncScaleButtons = () => {
+      $("scaleModeToggle").querySelectorAll("[data-scale]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.scale === state.displayMode);
+      });
+    };
+    syncScaleButtons();
+    $("scaleModeToggle").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-scale]");
+      if (!btn) return;
+      state.displayMode = btn.dataset.scale;
+      try { localStorage.setItem("do_hub_display_mode", state.displayMode); } catch (_) {}
+      syncScaleButtons();
+      renderAll();
+      renderFileHistory();
+      if (state.histCompare.currSnap) renderHistoricalComparison();
+    });
     $("btnExportXlsx").addEventListener("click", () => exportFiltered("xlsx"));
     $("btnExportCsv").addEventListener("click", () => exportFiltered("csv"));
     $("btnRefreshData").addEventListener("click", () => { loadRetainedReports(true); loadReportHistory(); });
