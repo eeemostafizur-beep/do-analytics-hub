@@ -396,6 +396,18 @@ code { background: #f1f5f9; color: #334155; padding: 2px 6px; border-radius: 5px
 .data-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .data-table .row-total td { font-weight: 700; background: #f8fafc; border-top: 2px solid var(--border-strong); }
 
+/* Hierarchical Group > Item Class Pivot */
+.pivot-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.data-table tr.pivot-group-row { background: #f8fafc; cursor: pointer; }
+.data-table tr.pivot-group-row:hover { background: #eff6ff; }
+.data-table tr.pivot-group-row td { font-weight: 700; border-top: 1px solid var(--border-strong); }
+.data-table tr.pivot-class-row td:first-child { padding-left: 34px; }
+.data-table tr.pivot-class-row:hover { background: #f0f9ff; }
+.tree-chevron { display: inline-block; width: 16px; color: var(--primary); font-size: 0.78rem; transition: transform 0.15s ease; }
+.group-class-count { font-size: 0.7rem; font-weight: 600; color: var(--text-muted); background: #e2e8f0; padding: 1px 7px; border-radius: 999px; margin-left: 6px; }
+.class-drill-hint { font-size: 0.7rem; color: var(--primary); opacity: 0; margin-left: 8px; font-weight: 600; }
+.data-table tr.pivot-class-row:hover .class-drill-hint { opacity: 1; }
+
 .item-cell { max-width: 260px; }
 .item-title { font-weight: 600; color: var(--text); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-code { font-size: 0.71rem; color: var(--text-muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

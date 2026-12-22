@@ -120,7 +120,7 @@
           </button>
           <button class="nav-item" data-view="groups">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-            <span class="nav-text">Brand &amp; Class Pivot</span>
+            <span class="nav-text">Group &amp; Class Pivot</span>
           </button>
           <button class="nav-item" data-view="explorer">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
@@ -239,16 +239,16 @@
 
           <section class="filters-bar card">
             <div class="filter-group">
-              <label for="filterNcgp">NCGP / Brand</label>
-              <select id="filterNcgp"><option value="ALL">All Brands</option></select>
+              <label for="filterNcgp">Group (NCGP)</label>
+              <select id="filterNcgp"><option value="ALL">All Groups</option></select>
+            </div>
+            <div class="filter-group">
+              <label for="filterClass">Item Class (by Group)</label>
+              <select id="filterClass"><option value="ALL">All Classes</option></select>
             </div>
             <div class="filter-group">
               <label for="filterCompany">Company</label>
               <select id="filterCompany"><option value="ALL">All Companies</option></select>
-            </div>
-            <div class="filter-group">
-              <label for="filterClass">Item Class</label>
-              <select id="filterClass"><option value="ALL">All Classes</option></select>
             </div>
             <div class="filter-group">
               <label for="filterStatus">Net DO Status</label>
@@ -611,25 +611,36 @@
           </div>
         </section>
 
-        <!-- VIEW 4: Brand & Class Pivot -->
+        <!-- VIEW 4: Group & Class Pivot -->
         <section id="view-groups" class="view-panel">
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>Grouped Performance Pivot</h3>
-                <p>Click any row to drill down in Item Explorer</p>
+                <h3>Group (NCGP) &gt; Item Class DO Analysis</h3>
+                <p id="pivotSubtitle">Expand any Group to inspect every Item Class DO value, or click an Item Class to drill down to SKUs</p>
               </div>
-              <div class="segmented" id="pivotGroupToggle">
-                <button class="seg-btn active" data-group="NCGP_NAME">NCGP / Brand</button>
-                <button class="seg-btn" data-group="ITEM_CLASS_NAME">Item Class</button>
-                <button class="seg-btn" data-group="ITEM_COMPANY">Company Code</button>
+              <div class="inline-controls">
+                <div class="segmented" id="pivotGroupToggle">
+                  <button class="seg-btn active" data-group="HIERARCHY">Group &gt; Item Class</button>
+                  <button class="seg-btn" data-group="NCGP_NAME">Group (NCGP)</button>
+                  <button class="seg-btn" data-group="ITEM_CLASS_NAME">Item Class</button>
+                  <button class="seg-btn" data-group="ITEM_COMPANY">Company</button>
+                </div>
               </div>
+            </div>
+            <div class="pivot-toolbar">
+              <input id="pivotSearch" type="search" class="mini-select" style="width:260px;" placeholder="Filter Group or Item Class name..." />
+              <div id="pivotTreeControls" class="inline-controls">
+                <button id="btnExpandAllGroups" type="button" class="btn btn-secondary btn-sm">Expand All</button>
+                <button id="btnCollapseAllGroups" type="button" class="btn btn-secondary btn-sm">Collapse All</button>
+              </div>
+              <button id="btnExportPivot" type="button" class="btn btn-secondary btn-sm" style="margin-left:auto;">Export Group &gt; Class Excel</button>
             </div>
             <div class="table-scroll">
               <table class="data-table sortable" id="tablePivot">
                 <thead>
                   <tr>
-                    <th data-sort="key">Group</th><th class="num" data-sort="skus">SKUs</th><th class="num" data-sort="TOTAL_DO">Gross DO</th><th class="num" data-sort="TOTAL_DO_QTY">Gross Qty</th><th class="num" data-sort="TOTAL_SR">Sales Return</th><th class="num" data-sort="srPct">SR %</th><th class="num" data-sort="TOTAL_DC">Delivery / DC</th><th class="num" data-sort="dcPct">DC %</th><th class="num" data-sort="NET_DO">Net DO</th><th class="num" data-sort="NET_QTY">Net Qty</th>
+                    <th data-sort="key">Group (NCGP) &gt; Item Class</th><th class="num" data-sort="skus">SKUs</th><th class="num" data-sort="TOTAL_DO">Gross DO</th><th class="num" data-sort="TOTAL_DO_QTY">Gross Qty</th><th class="num" data-sort="TOTAL_SR">Sales Return</th><th class="num" data-sort="srPct">SR %</th><th class="num" data-sort="TOTAL_DC">Delivery / DC</th><th class="num" data-sort="dcPct">DC %</th><th class="num" data-sort="NET_DO">Net DO</th><th class="num" data-sort="NET_QTY">Net Qty</th>
                   </tr>
                 </thead>
                 <tbody></tbody>

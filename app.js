@@ -15,7 +15,7 @@
     overview: { title: "Overview & Charts", subtitle: "Multi-Unit Delivery Order, Sales Return & Dispatch Analysis", isAnalytics: true },
     compare: { title: "Unit Comparison", subtitle: "Side-by-side scorecard & cross-unit reconciliation matrix", isAnalytics: true },
     "history-compare": { title: "Compare with Previous Report", subtitle: "Period-over-period & version-to-version variance intelligence", isAnalytics: false },
-    groups: { title: "Brand & Class Pivot", subtitle: "Grouped performance across NCGP brands, item classes & company codes", isAnalytics: true },
+    groups: { title: "Group & Class Pivot", subtitle: "Sort & drill down by Group (NCGP) > Item Class DO values", isAnalytics: true },
     explorer: { title: "Item Explorer", subtitle: "Searchable, sortable SKU-level DO data with Excel/CSV export", isAnalytics: true },
     files: { title: "Upload & File History", subtitle: "Retained DO Excel library with full version audit trail & restore", isAnalytics: false },
     insights: { title: "Visitor Insights", subtitle: "Real-time usage analytics, daily traffic trends & activity logs", isAnalytics: false },
@@ -45,8 +45,11 @@
     ncgpChartMetric: "NET_DO",
     compareGroupBy: "NCGP_NAME",
     compareMetric: "NET_DO",
-    pivotGroup: "NCGP_NAME",
-    pivotSort: { col: "NET_DO", dir: "desc" },
+    pivotGroup: "HIERARCHY",
+    pivotSort: { col: "key", dir: "asc" },
+    pivotSearch: "",
+    expandedGroups: new Set(),
+    pivotExportRows: [],
     explorerSort: { col: "NET_DO", dir: "desc" },
     explorerPage: 1,
     explorerPageSize: 50,
@@ -565,12 +568,12 @@
   }
 
   function populateFilterOptions() {
-    const ncgps = new Set(), companies = new Set(), classes = new Set();
+    const ncgps = new Set(), companies = new Set();
     for (const u of state.units) {
+      if (state.selectedUnitIds.size && !state.selectedUnitIds.has(u.id)) continue;
       for (let i = 0; i < u.rows.length; i++) {
         ncgps.add(u.rows[i].NCGP_NAME);
         companies.add(u.rows[i].ITEM_COMPANY);
-        classes.add(u.rows[i].ITEM_CLASS_NAME);
       }
     }
     const fill = (sel, vals, label, cur) => {
@@ -579,12 +582,33 @@
         sorted.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("");
       sel.value = vals.has(cur) ? cur : "ALL";
     };
-    fill($("filterNcgp"), ncgps, "All Brands", state.filters.ncgp);
+    fill($("filterNcgp"), ncgps, "All Groups", state.filters.ncgp);
     fill($("filterCompany"), companies, "All Companies", state.filters.company);
-    fill($("filterClass"), classes, "All Classes", state.filters.itemClass);
     state.filters.ncgp = $("filterNcgp").value;
     state.filters.company = $("filterCompany").value;
-    state.filters.itemClass = $("filterClass").value;
+    populateCascadingClassOptions();
+  }
+
+  function populateCascadingClassOptions() {
+    const classes = new Map(); // className -> skuCount
+    for (const u of state.units) {
+      if (state.selectedUnitIds.size && !state.selectedUnitIds.has(u.id)) continue;
+      for (let i = 0; i < u.rows.length; i++) {
+        const r = u.rows[i];
+        if (state.filters.ncgp !== "ALL" && r.NCGP_NAME !== state.filters.ncgp) continue;
+        if (state.filters.company !== "ALL" && r.ITEM_COMPANY !== state.filters.company) continue;
+        classes.set(r.ITEM_CLASS_NAME, (classes.get(r.ITEM_CLASS_NAME) || 0) + 1);
+      }
+    }
+    const sel = $("filterClass");
+    const sorted = Array.from(classes.keys()).sort((a, b) => a.localeCompare(b));
+    const allLabel = state.filters.ncgp !== "ALL"
+      ? `All Classes in ${state.filters.ncgp} (${sorted.length})`
+      : `All Classes (${sorted.length})`;
+    sel.innerHTML = `<option value="ALL">${escapeHtml(allLabel)}</option>` +
+      sorted.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)} (${classes.get(v)})</option>`).join("");
+    sel.value = classes.has(state.filters.itemClass) ? state.filters.itemClass : "ALL";
+    state.filters.itemClass = sel.value;
   }
 
   /* -------------------- View Switching -------------------- */
@@ -782,6 +806,7 @@
           const label = topNcgp[elements[0].index][0];
           state.filters.ncgp = state.filters.ncgp === label ? "ALL" : label;
           $("filterNcgp").value = state.filters.ncgp;
+          populateCascadingClassOptions();
           state.explorerPage = 1;
           renderAll();
         },
@@ -903,6 +928,140 @@
   }
 
   function renderPivotTab(rows) {
+    const { col, dir } = state.pivotSort;
+    const isHierarchy = state.pivotGroup === "HIERARCHY";
+    const q = (state.pivotSearch || "").toLowerCase();
+
+    if ($("pivotTreeControls")) {
+      $("pivotTreeControls").classList.toggle("hidden", !isHierarchy);
+    }
+
+    $("tablePivot").querySelectorAll("thead th[data-sort]").forEach((th) => {
+      th.classList.remove("sorted-asc", "sorted-desc");
+      if (th.dataset.sort === col) th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc");
+    });
+
+    const sortFn = (a, b) =>
+      (typeof a[col] === "string" ? a[col].localeCompare(b[col]) : a[col] - b[col]) * (dir === "asc" ? 1 : -1);
+
+    if (isHierarchy) {
+      const groupMap = new Map();
+      for (const r of rows) {
+        const gKey = r.NCGP_NAME;
+        let g = groupMap.get(gKey);
+        if (!g) {
+          g = { key: gKey, skus: 0, TOTAL_DO: 0, TOTAL_DO_QTY: 0, TOTAL_SR: 0, TOTAL_DC: 0, NET_DO: 0, NET_QTY: 0, classes: new Map() };
+          groupMap.set(gKey, g);
+        }
+        g.skus++; g.TOTAL_DO += r.TOTAL_DO; g.TOTAL_DO_QTY += r.TOTAL_DO_QTY;
+        g.TOTAL_SR += r.TOTAL_SR; g.TOTAL_DC += r.TOTAL_DC; g.NET_DO += r.NET_DO; g.NET_QTY += r.NET_QTY;
+
+        const cKey = r.ITEM_CLASS_NAME;
+        let c = g.classes.get(cKey);
+        if (!c) {
+          c = { key: cKey, group: gKey, skus: 0, TOTAL_DO: 0, TOTAL_DO_QTY: 0, TOTAL_SR: 0, TOTAL_DC: 0, NET_DO: 0, NET_QTY: 0 };
+          g.classes.set(cKey, c);
+        }
+        c.skus++; c.TOTAL_DO += r.TOTAL_DO; c.TOTAL_DO_QTY += r.TOTAL_DO_QTY;
+        c.TOTAL_SR += r.TOTAL_SR; c.TOTAL_DC += r.TOTAL_DC; c.NET_DO += r.NET_DO; c.NET_QTY += r.NET_QTY;
+      }
+
+      let groups = Array.from(groupMap.values()).map((g) => {
+        let classList = Array.from(g.classes.values()).map((c) => ({
+          ...c,
+          srPct: c.TOTAL_DO ? (c.TOTAL_SR / c.TOTAL_DO) * 100 : 0,
+          dcPct: c.TOTAL_DO ? (c.TOTAL_DC / c.TOTAL_DO) * 100 : 0
+        }));
+        if (q) {
+          const groupMatch = g.key.toLowerCase().includes(q);
+          if (!groupMatch) {
+            classList = classList.filter((c) => c.key.toLowerCase().includes(q));
+          }
+        }
+        classList.sort(sortFn);
+        return {
+          ...g,
+          srPct: g.TOTAL_DO ? (g.TOTAL_SR / g.TOTAL_DO) * 100 : 0,
+          dcPct: g.TOTAL_DO ? (g.TOTAL_DC / g.TOTAL_DO) * 100 : 0,
+          classList
+        };
+      });
+
+      if (q) groups = groups.filter((g) => g.key.toLowerCase().includes(q) || g.classList.length > 0);
+      groups.sort(sortFn);
+
+      // Auto-expand first group on initial load or when filtering to a specific group/search
+      if (state.expandedGroups.size === 0 && groups.length > 0) {
+        if (groups.length <= 3 || q || state.filters.ncgp !== "ALL") {
+          groups.forEach((g) => state.expandedGroups.add(g.key));
+        } else {
+          state.expandedGroups.add(groups[0].key);
+        }
+      }
+
+      const exportRows = [];
+      let html = "";
+      for (const g of groups) {
+        const isOpen = Boolean(q) || state.filters.ncgp !== "ALL" || state.expandedGroups.has(g.key);
+        html += `
+          <tr class="pivot-group-row" data-toggle-group="${escapeHtml(g.key)}">
+            <td>
+              <span class="tree-chevron">${isOpen ? "▼" : "▶"}</span>
+              ${escapeHtml(g.key)}
+              <span class="group-class-count">${g.classList.length} class${g.classList.length === 1 ? "" : "es"}</span>
+            </td>
+            <td class="num">${fmtInt(g.skus)}</td>
+            <td class="num">${fmtMoneySummary(g.TOTAL_DO)}</td>
+            <td class="num">${fmtQty(g.TOTAL_DO_QTY)}</td>
+            <td class="num">${fmtMoneySummary(g.TOTAL_SR)}</td>
+            <td class="num">${g.srPct.toFixed(1)}%</td>
+            <td class="num">${fmtMoneySummary(g.TOTAL_DC)}</td>
+            <td class="num">${g.dcPct.toFixed(1)}%</td>
+            <td class="num"><span class="${g.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(g.NET_DO)}</span></td>
+            <td class="num">${fmtQty(g.NET_QTY)}</td>
+          </tr>`;
+
+        for (const c of g.classList) {
+          exportRows.push({
+            GROUP_NCGP: g.key,
+            ITEM_CLASS: c.key,
+            SKUS: c.skus,
+            TOTAL_DO: c.TOTAL_DO,
+            TOTAL_DO_QTY: c.TOTAL_DO_QTY,
+            TOTAL_SR: c.TOTAL_SR,
+            SR_PCT: Number(c.srPct.toFixed(2)),
+            TOTAL_DC: c.TOTAL_DC,
+            DC_PCT: Number(c.dcPct.toFixed(2)),
+            NET_DO: c.NET_DO,
+            NET_QTY: c.NET_QTY
+          });
+          if (isOpen) {
+            html += `
+              <tr class="pivot-class-row clickable" data-pivot-group="${escapeHtml(g.key)}" data-pivot-class="${escapeHtml(c.key)}">
+                <td>
+                  ${escapeHtml(c.key)}
+                  <span class="class-drill-hint">View SKUs →</span>
+                </td>
+                <td class="num">${fmtInt(c.skus)}</td>
+                <td class="num">${fmtMoneySummary(c.TOTAL_DO)}</td>
+                <td class="num">${fmtQty(c.TOTAL_DO_QTY)}</td>
+                <td class="num">${fmtMoneySummary(c.TOTAL_SR)}</td>
+                <td class="num">${c.srPct.toFixed(1)}%</td>
+                <td class="num">${fmtMoneySummary(c.TOTAL_DC)}</td>
+                <td class="num">${c.dcPct.toFixed(1)}%</td>
+                <td class="num"><span class="${c.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(c.NET_DO)}</span></td>
+                <td class="num">${fmtQty(c.NET_QTY)}</td>
+              </tr>`;
+          }
+        }
+      }
+
+      state.pivotExportRows = exportRows;
+      $("tablePivot").querySelector("tbody").innerHTML = html || `<tr><td colspan="10" class="hint-text">No groups or item classes match filters.</td></tr>`;
+      return;
+    }
+
+    // Flat Pivot Modes (Group / Item Class / Company)
     const map = new Map();
     for (const r of rows) {
       const key = r[state.pivotGroup];
@@ -910,18 +1069,60 @@
       if (!g) { g = { key, skus: 0, TOTAL_DO: 0, TOTAL_DO_QTY: 0, TOTAL_SR: 0, TOTAL_DC: 0, NET_DO: 0, NET_QTY: 0 }; map.set(key, g); }
       g.skus++; g.TOTAL_DO += r.TOTAL_DO; g.TOTAL_DO_QTY += r.TOTAL_DO_QTY; g.TOTAL_SR += r.TOTAL_SR; g.TOTAL_DC += r.TOTAL_DC; g.NET_DO += r.NET_DO; g.NET_QTY += r.NET_QTY;
     }
-    const list = Array.from(map.values()).map((g) => ({ ...g, srPct: g.TOTAL_DO ? (g.TOTAL_SR / g.TOTAL_DO) * 100 : 0, dcPct: g.TOTAL_DO ? (g.TOTAL_DC / g.TOTAL_DO) * 100 : 0 }));
-    const { col, dir } = state.pivotSort;
-    list.sort((a, b) => (typeof a[col] === "string" ? a[col].localeCompare(b[col]) : a[col] - b[col]) * (dir === "asc" ? 1 : -1));
-    $("tablePivot").querySelectorAll("thead th[data-sort]").forEach((th) => { th.classList.remove("sorted-asc", "sorted-desc"); if (th.dataset.sort === col) th.classList.add(dir === "asc" ? "sorted-asc" : "sorted-desc"); });
+    let list = Array.from(map.values()).map((g) => ({
+      ...g,
+      srPct: g.TOTAL_DO ? (g.TOTAL_SR / g.TOTAL_DO) * 100 : 0,
+      dcPct: g.TOTAL_DO ? (g.TOTAL_DC / g.TOTAL_DO) * 100 : 0
+    }));
+    if (q) list = list.filter((g) => g.key.toLowerCase().includes(q));
+    list.sort(sortFn);
+
+    state.pivotExportRows = list.map((g) => ({
+      GROUP_KEY: g.key, SKUS: g.skus, TOTAL_DO: g.TOTAL_DO, TOTAL_DO_QTY: g.TOTAL_DO_QTY,
+      TOTAL_SR: g.TOTAL_SR, SR_PCT: Number(g.srPct.toFixed(2)),
+      TOTAL_DC: g.TOTAL_DC, DC_PCT: Number(g.dcPct.toFixed(2)),
+      NET_DO: g.NET_DO, NET_QTY: g.NET_QTY
+    }));
+
     $("tablePivot").querySelector("tbody").innerHTML = list.length
       ? list.map((g) => `<tr class="clickable" data-pivot-key="${escapeHtml(g.key)}"><td><strong>${escapeHtml(g.key)}</strong></td><td class="num">${fmtInt(g.skus)}</td><td class="num">${fmtMoneySummary(g.TOTAL_DO)}</td><td class="num">${fmtQty(g.TOTAL_DO_QTY)}</td><td class="num">${fmtMoneySummary(g.TOTAL_SR)}</td><td class="num">${g.srPct.toFixed(1)}%</td><td class="num">${fmtMoneySummary(g.TOTAL_DC)}</td><td class="num">${g.dcPct.toFixed(1)}%</td><td class="num"><span class="${g.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(g.NET_DO)}</span></td><td class="num">${fmtQty(g.NET_QTY)}</td></tr>`).join("")
       : `<tr><td colspan="10" class="hint-text">No groups match filters.</td></tr>`;
   }
 
+  function exportPivotExcel() {
+    const raw = state.pivotExportRows || [];
+    if (!raw.length || typeof XLSX === "undefined") { toast("No pivot data to export.", true); return; }
+    const f = getScaleFactor();
+    const tag = f === 1000 ? "Real" : "Div1000";
+    const data = raw.map((r) => ({
+      ...r,
+      TOTAL_DO: r.TOTAL_DO * f,
+      TOTAL_DO_QTY: r.TOTAL_DO_QTY * f,
+      TOTAL_SR: r.TOTAL_SR * f,
+      TOTAL_DC: r.TOTAL_DC * f,
+      NET_DO: r.NET_DO * f,
+      NET_QTY: r.NET_QTY * f
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Group_Class_DO");
+    XLSX.writeFile(wb, `DO_Group_Class_${tag}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    trackEvent("export", "groups", { format: "xlsx", rows: data.length, scale: tag });
+    toast(`Exported ${fmtInt(data.length)} Group > Class rows (${getScaleBadgeLabel()}) to Excel.`);
+  }
+
   function renderExplorerTab(rows) {
     const { col, dir } = state.explorerSort;
-    const sorted = rows.slice().sort((a, b) => (typeof a[col] === "string" ? a[col].localeCompare(b[col]) : a[col] - b[col]) * (dir === "asc" ? 1 : -1));
+    const mult = dir === "asc" ? 1 : -1;
+    const sorted = rows.slice().sort((a, b) => {
+      const primary = (typeof a[col] === "string" ? a[col].localeCompare(b[col]) : a[col] - b[col]) * mult;
+      if (primary !== 0) return primary;
+      if (col === "NCGP_NAME") {
+        const clsCmp = a.ITEM_CLASS_NAME.localeCompare(b.ITEM_CLASS_NAME);
+        if (clsCmp !== 0) return clsCmp;
+      }
+      return b.NET_DO - a.NET_DO;
+    });
     const pageSize = state.explorerPageSize;
     const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
     if (state.explorerPage > totalPages) state.explorerPage = totalPages;
@@ -1579,28 +1780,35 @@
         } else state.selectedUnitIds.add(id);
       }
       state.explorerPage = 1;
+      populateFilterOptions();
       renderAll();
     });
 
-    // Analytics filters
-    const onFilterChange = () => {
+    // Analytics filters (cascading Group -> Item Class)
+    const onFilterChange = (cascadeClass = false) => {
       state.filters.ncgp = $("filterNcgp").value;
       state.filters.company = $("filterCompany").value;
-      state.filters.itemClass = $("filterClass").value;
+      if (cascadeClass) {
+        populateCascadingClassOptions();
+      } else {
+        state.filters.itemClass = $("filterClass").value;
+      }
       state.filters.status = $("filterStatus").value;
       state.filters.search = $("filterSearch").value.trim();
       state.explorerPage = 1;
       renderAll();
     };
-    $("filterNcgp").addEventListener("change", onFilterChange);
-    $("filterCompany").addEventListener("change", onFilterChange);
-    $("filterClass").addEventListener("change", onFilterChange);
-    $("filterStatus").addEventListener("change", onFilterChange);
+    $("filterNcgp").addEventListener("change", () => onFilterChange(true));
+    $("filterCompany").addEventListener("change", () => onFilterChange(true));
+    $("filterClass").addEventListener("change", () => onFilterChange(false));
+    $("filterStatus").addEventListener("change", () => onFilterChange(false));
     let searchTimer = null;
-    $("filterSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(onFilterChange, 160); });
+    $("filterSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => onFilterChange(false), 160); });
     $("btnResetFilters").addEventListener("click", () => {
       state.filters = { ncgp: "ALL", company: "ALL", itemClass: "ALL", status: "ALL", search: "" };
-      $("filterNcgp").value = "ALL"; $("filterCompany").value = "ALL"; $("filterClass").value = "ALL"; $("filterStatus").value = "ALL"; $("filterSearch").value = "";
+      $("filterNcgp").value = "ALL"; $("filterCompany").value = "ALL";
+      populateCascadingClassOptions();
+      $("filterClass").value = "ALL"; $("filterStatus").value = "ALL"; $("filterSearch").value = "";
       state.explorerPage = 1; renderAll();
     });
 
@@ -1614,6 +1822,21 @@
       $("pivotGroupToggle").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       renderPivotTab(getActiveFilteredRows());
     });
+    $("pivotSearch").addEventListener("input", (e) => {
+      state.pivotSearch = e.target.value.trim();
+      renderPivotTab(getActiveFilteredRows());
+    });
+    $("btnExpandAllGroups").addEventListener("click", () => {
+      for (const r of getActiveFilteredRows()) state.expandedGroups.add(r.NCGP_NAME);
+      renderPivotTab(getActiveFilteredRows());
+    });
+    $("btnCollapseAllGroups").addEventListener("click", () => {
+      state.expandedGroups.clear();
+      // Keep a sentinel so auto-expand doesn't immediately reopen the first row
+      state.expandedGroups.add("__COLLAPSED__");
+      renderPivotTab(getActiveFilteredRows());
+    });
+    $("btnExportPivot").addEventListener("click", exportPivotExcel);
     $("tablePivot").querySelector("thead").addEventListener("click", (e) => {
       const th = e.target.closest("th[data-sort]"); if (!th) return;
       const col = th.dataset.sort;
@@ -1621,11 +1844,36 @@
       renderPivotTab(getActiveFilteredRows());
     });
     $("tablePivot").querySelector("tbody").addEventListener("click", (e) => {
+      const grpRow = e.target.closest("tr[data-toggle-group]");
+      if (grpRow) {
+        const gKey = grpRow.dataset.toggleGroup;
+        state.expandedGroups.delete("__COLLAPSED__");
+        if (state.expandedGroups.has(gKey)) {
+          state.expandedGroups.delete(gKey);
+          if (state.expandedGroups.size === 0) state.expandedGroups.add("__COLLAPSED__");
+        } else {
+          state.expandedGroups.add(gKey);
+        }
+        renderPivotTab(getActiveFilteredRows());
+        return;
+      }
+      const clsRow = e.target.closest("tr[data-pivot-class]");
+      if (clsRow) {
+        state.filters.ncgp = clsRow.dataset.pivotGroup;
+        $("filterNcgp").value = state.filters.ncgp;
+        populateCascadingClassOptions();
+        state.filters.itemClass = clsRow.dataset.pivotClass;
+        $("filterClass").value = state.filters.itemClass;
+        state.explorerPage = 1;
+        switchView("explorer");
+        renderAll();
+        return;
+      }
       const tr = e.target.closest("tr[data-pivot-key]"); if (!tr) return;
       const key = tr.dataset.pivotKey;
-      if (state.pivotGroup === "NCGP_NAME") { state.filters.ncgp = key; $("filterNcgp").value = key; }
+      if (state.pivotGroup === "NCGP_NAME") { state.filters.ncgp = key; $("filterNcgp").value = key; populateCascadingClassOptions(); }
       else if (state.pivotGroup === "ITEM_CLASS_NAME") { state.filters.itemClass = key; $("filterClass").value = key; }
-      else if (state.pivotGroup === "ITEM_COMPANY") { state.filters.company = key; $("filterCompany").value = key; }
+      else if (state.pivotGroup === "ITEM_COMPANY") { state.filters.company = key; $("filterCompany").value = key; populateCascadingClassOptions(); }
       state.explorerPage = 1; switchView("explorer"); renderAll();
     });
     const drillItem = (e) => {
