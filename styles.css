@@ -540,6 +540,19 @@ body {
 .upload-date-field { display: flex; flex-direction: column; gap: 3px; }
 .upload-date-field label { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
 .upload-date-field input[type="date"] { height: 37px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-family: inherit; font-size: 0.82rem; background: #fff; color: var(--text); }
+.upload-status-summary {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  font-size: 0.79rem;
+  color: var(--text);
+}
+.upload-status-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.upload-status-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.upload-skip-list { margin: 8px 0 0; padding: 8px 0 0 18px; border-top: 1px solid #f1f5f9; color: var(--text-muted); font-size: 0.75rem; max-height: 150px; overflow-y: auto; }
+.upload-skip-list li { margin-bottom: 3px; }
 .compare-pickers { display: grid; grid-template-columns: 1fr 1fr auto; gap: 14px; align-items: end; }
 .compare-pickers-datewise { grid-template-columns: minmax(160px, 0.75fr) 1fr 1fr auto; }
 

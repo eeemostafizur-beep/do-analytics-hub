@@ -253,11 +253,15 @@ def init_db():
                     net_disc DOUBLE PRECISION NOT NULL DEFAULT 0,
                     file_bytes BYTEA NOT NULL,
                     rows_gzip BYTEA NOT NULL,
+                    file_hash TEXT NOT NULL DEFAULT '',
                     uploaded_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
                     uploaded_by_email TEXT NOT NULL DEFAULT '',
                     uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
             """)
+            db.execute("ALTER TABLE do_reports ADD COLUMN IF NOT EXISTS file_hash TEXT NOT NULL DEFAULT ''")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_do_reports_file_hash ON do_reports(file_hash)")
+            db.execute("UPDATE do_reports SET file_hash = encode(sha256(file_bytes), 'hex') WHERE file_hash = '' AND file_bytes IS NOT NULL")
             db.execute("CREATE INDEX IF NOT EXISTS idx_do_reports_uploaded_by ON do_reports(uploaded_by)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_do_reports_uploaded_at ON do_reports(uploaded_at DESC)")
 
@@ -370,11 +374,15 @@ def init_db():
                     net_disc REAL NOT NULL DEFAULT 0,
                     file_bytes BLOB NOT NULL,
                     rows_gzip BLOB NOT NULL,
+                    file_hash TEXT NOT NULL DEFAULT '',
                     uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
                     uploaded_by_email TEXT NOT NULL DEFAULT '',
                     uploaded_at TEXT NOT NULL
                 )
             """)
+            cols = [r["name"] for r in db.fetchall("PRAGMA table_info(do_reports)")]
+            if "file_hash" not in cols:
+                db.execute("ALTER TABLE do_reports ADD COLUMN file_hash TEXT NOT NULL DEFAULT ''")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS do_report_history (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -572,6 +580,7 @@ def serialize_report_meta(r: dict) -> dict:
         "name": r["unit_name"],
         "fileName": r["file_name"],
         "fileSize": int(r["file_size"] or 0),
+        "fileHash": r.get("file_hash") or "",
         "sheetName": r["sheet_name"] or "",
         "reportDate": r["report_date"] or "",
         "isAggregate": bool(r["is_aggregate"]),
@@ -1495,7 +1504,7 @@ def api_change_password():
 def api_list_reports():
     with DBConnection() as db:
         rows = db.fetchall("""
-            SELECT id, unit_name, file_name, file_size, sheet_name, report_date,
+            SELECT id, unit_name, file_name, file_size, file_hash, sheet_name, report_date,
                    is_aggregate, sku_count, neg_count,
                    total_do, total_do_qty, total_sr, total_sr_qty,
                    total_dc, total_dc_qty, net_do, net_qty, net_disc,
@@ -1511,7 +1520,7 @@ def api_list_reports():
 def api_all_reports_data():
     with DBConnection() as db:
         rows = db.fetchall("""
-            SELECT id, unit_name, file_name, file_size, sheet_name, report_date,
+            SELECT id, unit_name, file_name, file_size, file_hash, sheet_name, report_date,
                    is_aggregate, sku_count, neg_count,
                    total_do, total_do_qty, total_sr, total_sr_qty,
                    total_dc, total_dc_qty, net_do, net_qty, net_disc,
@@ -1587,9 +1596,37 @@ def api_upload_report():
     neg_count = sum(1 for r in rows if float(r.get("NET_DO") or 0) < 0)
 
     rows_gz = gzip.compress(json.dumps(rows, separators=(",", ":")).encode("utf-8"), compresslevel=6)
+    file_hash = hashlib.sha256(file_bytes).hexdigest()
 
     with DBConnection() as db:
-        existing = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (file_name,))
+        dup_by_name = db.fetchone(
+            "SELECT id, file_name, unit_name, report_date FROM do_reports WHERE LOWER(file_name) = LOWER(%s)",
+            (file_name,),
+        )
+        if dup_by_name:
+            return jsonify({
+                "error": f"Duplicate file skipped: '{dup_by_name['file_name']}' is already uploaded.",
+                "duplicate": True,
+                "reason": "filename",
+                "existingFileName": dup_by_name["file_name"],
+                "existingUnit": dup_by_name["unit_name"],
+                "existingDate": dup_by_name["report_date"],
+            }), 409
+
+        dup_by_hash = db.fetchone(
+            "SELECT id, file_name, unit_name, report_date FROM do_reports WHERE file_hash = %s AND file_hash <> ''",
+            (file_hash,),
+        )
+        if dup_by_hash:
+            return jsonify({
+                "error": f"Duplicate file content skipped: identical to '{dup_by_hash['file_name']}'.",
+                "duplicate": True,
+                "reason": "content",
+                "existingFileName": dup_by_hash["file_name"],
+                "existingUnit": dup_by_hash["unit_name"],
+                "existingDate": dup_by_hash["report_date"],
+            }), 409
+
         max_ver_row = db.fetchone(
             "SELECT COALESCE(MAX(version_num), 0) AS mv FROM do_report_history WHERE unit_name = %s",
             (unit_name,),
@@ -1598,56 +1635,33 @@ def api_upload_report():
         agg_val = is_aggregate if db.is_pg else (1 if is_aggregate else 0)
         now_val = utc_iso()
 
-        if existing:
-            db.execute(
-                """
-                UPDATE do_reports
-                SET unit_name = %s, file_size = %s, sheet_name = %s, report_date = %s,
-                    is_aggregate = %s, sku_count = %s, neg_count = %s,
-                    total_do = %s, total_do_qty = %s, total_sr = %s, total_sr_qty = %s,
-                    total_dc = %s, total_dc_qty = %s, net_do = %s, net_qty = %s, net_disc = %s,
-                    file_bytes = %s, rows_gzip = %s, uploaded_by = %s, uploaded_by_email = %s, uploaded_at = %s
-                WHERE id = %s
-                """,
-                (
-                    unit_name, len(file_bytes), sheet_name, report_date,
-                    agg_val, len(rows), neg_count,
-                    total_do, total_do_qty, total_sr, total_sr_qty,
-                    total_dc, total_dc_qty, net_do, net_qty, net_disc,
-                    file_bytes, rows_gz, user["id"], user["email"], now_val,
-                    existing["id"],
-                ),
+        db.execute(
+            """
+            INSERT INTO do_reports (
+                unit_name, file_name, file_size, file_hash, sheet_name, report_date,
+                is_aggregate, sku_count, neg_count,
+                total_do, total_do_qty, total_sr, total_sr_qty,
+                total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s
             )
-            report_id = existing["id"]
-            action = "replaced"
-        else:
-            db.execute(
-                """
-                INSERT INTO do_reports (
-                    unit_name, file_name, file_size, sheet_name, report_date,
-                    is_aggregate, sku_count, neg_count,
-                    total_do, total_do_qty, total_sr, total_sr_qty,
-                    total_dc, total_dc_qty, net_do, net_qty, net_disc,
-                    file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
-                ) VALUES (
-                    %s, %s, %s, %s, %s,
-                    %s, %s, %s,
-                    %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s
-                )
-                """,
-                (
-                    unit_name, file_name, len(file_bytes), sheet_name, report_date,
-                    agg_val, len(rows), neg_count,
-                    total_do, total_do_qty, total_sr, total_sr_qty,
-                    total_dc, total_dc_qty, net_do, net_qty, net_disc,
-                    file_bytes, rows_gz, user["id"], user["email"], now_val,
-                ),
-            )
-            saved_row = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (file_name,))
-            report_id = saved_row["id"]
-            action = "uploaded"
+            """,
+            (
+                unit_name, file_name, len(file_bytes), file_hash, sheet_name, report_date,
+                agg_val, len(rows), neg_count,
+                total_do, total_do_qty, total_sr, total_sr_qty,
+                total_dc, total_dc_qty, net_do, net_qty, net_disc,
+                file_bytes, rows_gz, user["id"], user["email"], now_val,
+            ),
+        )
+        saved_row = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (file_name,))
+        report_id = saved_row["id"]
+        action = "uploaded"
 
         # Always append an immutable snapshot to do_report_history
         db.execute(
@@ -1677,7 +1691,7 @@ def api_upload_report():
 
         saved = db.fetchone(
             """
-            SELECT id, unit_name, file_name, file_size, sheet_name, report_date,
+            SELECT id, unit_name, file_name, file_size, file_hash, sheet_name, report_date,
                    is_aggregate, sku_count, neg_count,
                    total_do, total_do_qty, total_sr, total_sr_qty,
                    total_dc, total_dc_qty, net_do, net_qty, net_disc,
@@ -1880,11 +1894,13 @@ def api_restore_history(history_id: int):
 
         existing = db.fetchone("SELECT id FROM do_reports WHERE file_name = %s", (snap["file_name"],))
         now_val = utc_iso()
+        snap_file_bytes = bytes(snap["file_bytes"])
+        snap_hash = hashlib.sha256(snap_file_bytes).hexdigest()
         if existing:
             db.execute(
                 """
                 UPDATE do_reports
-                SET unit_name = %s, file_size = %s, sheet_name = %s, report_date = %s,
+                SET unit_name = %s, file_size = %s, file_hash = %s, sheet_name = %s, report_date = %s,
                     is_aggregate = %s, sku_count = %s, neg_count = %s,
                     total_do = %s, total_do_qty = %s, total_sr = %s, total_sr_qty = %s,
                     total_dc = %s, total_dc_qty = %s, net_do = %s, net_qty = %s, net_disc = %s,
@@ -1892,11 +1908,11 @@ def api_restore_history(history_id: int):
                 WHERE id = %s
                 """,
                 (
-                    snap["unit_name"], snap["file_size"], snap["sheet_name"], snap["report_date"],
+                    snap["unit_name"], snap["file_size"], snap_hash, snap["sheet_name"], snap["report_date"],
                     snap["is_aggregate"], snap["sku_count"], snap["neg_count"],
                     snap["total_do"], snap["total_do_qty"], snap["total_sr"], snap["total_sr_qty"],
                     snap["total_dc"], snap["total_dc_qty"], snap["net_do"], snap["net_qty"], snap["net_disc"],
-                    bytes(snap["file_bytes"]), bytes(snap["rows_gzip"]),
+                    snap_file_bytes, bytes(snap["rows_gzip"]),
                     user["id"], user["email"], now_val, existing["id"],
                 ),
             )
@@ -1905,13 +1921,13 @@ def api_restore_history(history_id: int):
             db.execute(
                 """
                 INSERT INTO do_reports (
-                    unit_name, file_name, file_size, sheet_name, report_date,
+                    unit_name, file_name, file_size, file_hash, sheet_name, report_date,
                     is_aggregate, sku_count, neg_count,
                     total_do, total_do_qty, total_sr, total_sr_qty,
                     total_dc, total_dc_qty, net_do, net_qty, net_disc,
                     file_bytes, rows_gzip, uploaded_by, uploaded_by_email, uploaded_at
                 ) VALUES (
-                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s,
                     %s, %s, %s,
                     %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
@@ -1919,11 +1935,11 @@ def api_restore_history(history_id: int):
                 )
                 """,
                 (
-                    snap["unit_name"], snap["file_name"], snap["file_size"], snap["sheet_name"], snap["report_date"],
+                    snap["unit_name"], snap["file_name"], snap["file_size"], snap_hash, snap["sheet_name"], snap["report_date"],
                     snap["is_aggregate"], snap["sku_count"], snap["neg_count"],
                     snap["total_do"], snap["total_do_qty"], snap["total_sr"], snap["total_sr_qty"],
                     snap["total_dc"], snap["total_dc_qty"], snap["net_do"], snap["net_qty"], snap["net_disc"],
-                    bytes(snap["file_bytes"]), bytes(snap["rows_gzip"]),
+                    snap_file_bytes, bytes(snap["rows_gzip"]),
                     user["id"], user["email"], now_val,
                 ),
             )

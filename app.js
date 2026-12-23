@@ -334,7 +334,12 @@
       showAuthScreen();
       throw new Error(data.error || "Session expired. Please sign in again.");
     }
-    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    if (!res.ok) {
+      const err = new Error(data.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
     return data;
   }
 
@@ -800,6 +805,40 @@
     }
   }
 
+  async function sha256Hex(arrayBuffer) {
+    if (!window.crypto || !window.crypto.subtle) return "";
+    const digest = await window.crypto.subtle.digest("SHA-256", arrayBuffer);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function renderUploadStatusSummary({ uploadedNames = [], skipped = [], failed = [] }) {
+    const box = $("uploadStatusSummary");
+    if (!box) return;
+    if (!uploadedNames.length && !skipped.length && !failed.length) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    const skipItemsHtml = skipped.map((s) =>
+      `<li><strong>${escapeHtml(s.fileName)}</strong> — ${escapeHtml(s.reason)}</li>`
+    ).join("");
+    const failItemsHtml = failed.map((f) =>
+      `<li class="text-rose"><strong>${escapeHtml(f.fileName)}</strong> — ${escapeHtml(f.reason)}</li>`
+    ).join("");
+    box.innerHTML = `
+      <div class="upload-status-head">
+        <div class="upload-status-badges">
+          ${uploadedNames.length ? `<span class="pill-pos">Uploaded: ${uploadedNames.length} new</span>` : ""}
+          ${skipped.length ? `<span class="pill-warn">Skipped duplicates: ${skipped.length}</span>` : ""}
+          ${failed.length ? `<span class="pill-neg">Failed: ${failed.length}</span>` : ""}
+        </div>
+        <button type="button" class="btn btn-secondary btn-xs" id="btnDismissUploadSummary">Dismiss</button>
+      </div>
+      ${(skipped.length || failed.length) ? `<ul class="upload-skip-list">${skipItemsHtml}${failItemsHtml}</ul>` : ""}`;
+    const dismissBtn = $("btnDismissUploadSummary");
+    if (dismissBtn) dismissBtn.addEventListener("click", () => box.classList.add("hidden"));
+  }
+
   async function ingestAndUploadFiles(fileList) {
     if (!canUpload()) {
       toast("Your account has Viewer (read-only) access and cannot upload files.", true);
@@ -811,12 +850,66 @@
     const overrideIso = ($("uploadReportDate")?.value || "").trim();
     const overrideDateStr = overrideIso ? formatIsoToDmyShort(overrideIso) : "";
 
-    toast(`Parsing & uploading ${files.length} file${files.length > 1 ? "s" : ""}...`);
-    let uploaded = 0;
+    // Build lookup maps of already-uploaded filenames & SHA-256 content hashes
+    const existingByName = new Map();
+    const existingByHash = new Map();
+    for (const u of state.units) {
+      if (u.fileName) existingByName.set(u.fileName.trim().toLowerCase(), u);
+      if (u.fileHash) existingByHash.set(u.fileHash.toLowerCase(), u);
+    }
+
+    const seenBatchNames = new Set();
+    const seenBatchHashes = new Set();
+    const toUpload = [];
+    const skipped = [];
 
     for (const file of files) {
+      const normName = (file.name || "").trim().toLowerCase();
+      if (existingByName.has(normName)) {
+        skipped.push({ fileName: file.name, reason: "Already uploaded (matching filename)" });
+        continue;
+      }
+      if (seenBatchNames.has(normName)) {
+        skipped.push({ fileName: file.name, reason: "Duplicate file in current selection" });
+        continue;
+      }
       try {
         const buffer = await file.arrayBuffer();
+        const fileHash = await sha256Hex(buffer);
+        if (fileHash && existingByHash.has(fileHash)) {
+          const match = existingByHash.get(fileHash);
+          skipped.push({ fileName: file.name, reason: `Identical content already uploaded as "${match.fileName}"` });
+          continue;
+        }
+        if (fileHash && seenBatchHashes.has(fileHash)) {
+          skipped.push({ fileName: file.name, reason: "Identical file already included in this batch" });
+          continue;
+        }
+        seenBatchNames.add(normName);
+        if (fileHash) seenBatchHashes.add(fileHash);
+        toUpload.push({ file, buffer });
+      } catch (err) {
+        skipped.push({ fileName: file.name, reason: `Could not read file: ${err.message}` });
+      }
+    }
+
+    if (!toUpload.length) {
+      renderUploadStatusSummary({ uploadedNames: [], skipped, failed: [] });
+      toast(`Skipped ${skipped.length} duplicate file${skipped.length === 1 ? "" : "s"} — all selected files are already uploaded.`);
+      return;
+    }
+
+    toast(
+      skipped.length
+        ? `Skipping ${skipped.length} duplicate${skipped.length === 1 ? "" : "s"} · Uploading ${toUpload.length} new file${toUpload.length === 1 ? "" : "s"}...`
+        : `Parsing & uploading ${toUpload.length} new file${toUpload.length === 1 ? "" : "s"}...`
+    );
+
+    const uploadedNames = [];
+    const failed = [];
+
+    for (const { file, buffer } of toUpload) {
+      try {
         const parsed = parseWorkbookBuffer(buffer, file.name);
         const formData = new FormData();
         formData.append("file", file, file.name);
@@ -838,19 +931,35 @@
         if (notes) formData.append("notes", notes);
 
         await apiFetch("/api/reports", { method: "POST", body: formData });
-        uploaded++;
+        uploadedNames.push(file.name);
       } catch (err) {
-        console.error(err);
-        toast(`Failed to upload ${file.name}: ${err.message}`, true);
+        if (err.status === 409 && err.data && err.data.duplicate) {
+          const reason = err.data.reason === "content"
+            ? `Identical content already uploaded as "${err.data.existingFileName}"`
+            : "Already uploaded on server";
+          skipped.push({ fileName: file.name, reason });
+        } else {
+          console.error(err);
+          failed.push({ fileName: file.name, reason: err.message });
+          toast(`Failed to upload ${file.name}: ${err.message}`, true);
+        }
       }
     }
 
-    if (uploaded > 0) {
+    renderUploadStatusSummary({ uploadedNames, skipped, failed });
+
+    if (uploadedNames.length > 0) {
       if ($("uploadNotesInput")) $("uploadNotesInput").value = "";
       if ($("uploadReportDate")) $("uploadReportDate").value = "";
       state.selectedUnitIds.clear();
       await Promise.all([loadRetainedReports(false), loadReportHistory()]);
-      toast(`Saved & versioned ${uploaded} Excel file${uploaded > 1 ? "s" : ""} in database.`);
+      toast(
+        skipped.length
+          ? `Uploaded ${uploadedNames.length} new file${uploadedNames.length === 1 ? "" : "s"} · Skipped ${skipped.length} duplicate${skipped.length === 1 ? "" : "s"}.`
+          : `Saved & versioned ${uploadedNames.length} new Excel file${uploadedNames.length === 1 ? "" : "s"} in database.`
+      );
+    } else if (skipped.length > 0) {
+      toast(`Skipped ${skipped.length} duplicate file${skipped.length === 1 ? "" : "s"} — nothing new to upload.`);
     }
   }
 
