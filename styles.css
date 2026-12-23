@@ -374,6 +374,15 @@ body {
 .mobile-only { display: none; }
 
 /* Compact Unit Switcher Pill Bar (mirrors DPL Operations segment switcher) */
+.top-date-select {
+  height: 32px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary-text);
+  background: var(--primary-soft);
+  border-color: #c7d2fe;
+  padding: 0 9px;
+}
 .top-unit-pills {
   display: inline-flex;
   align-items: center;
@@ -573,6 +582,20 @@ code { background: #f1f5f9; color: #334155; padding: 2px 6px; border-radius: 5px
 .kpi-label { font-size: 0.7rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 5px; }
 .kpi-value { font-size: clamp(1rem, 1.2vw, 1.28rem); font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpi-sub { margin-top: 5px; font-size: 0.72rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* Head-Wise KPI Breakdown Matrix */
+.head-wise-card { padding: 12px 16px; margin-bottom: 16px; }
+.head-wise-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.head-wise-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.head-wise-header h3 { margin: 0; font-size: 0.88rem; font-weight: 700; letter-spacing: -0.01em; }
+.head-wise-table td { padding: 7px 10px; }
+.head-wise-table tr.head-row { cursor: pointer; transition: background 0.12s ease; }
+.head-wise-table tr.head-row:hover { background: #f8fafc; }
+.head-wise-table tr.head-row.active-head { background: var(--primary-soft); }
+.head-wise-table tr.head-row.active-head td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.hw-main { font-weight: 700; font-size: 0.83rem; font-variant-numeric: tabular-nums; display: block; line-height: 1.2; }
+.hw-sub { font-size: 0.69rem; color: var(--text-muted); font-variant-numeric: tabular-nums; display: block; margin-top: 2px; }
+.head-wise-table tr.head-summary-row td { background: #f8fafc; border-top: 1px dashed var(--border-strong); font-size: 0.78rem; }
 
 .text-emerald { color: var(--emerald); }
 .text-rose { color: var(--rose); }

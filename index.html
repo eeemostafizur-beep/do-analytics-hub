@@ -204,8 +204,9 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
 
-          <!-- Compact Unit Switcher Pill Bar (mirrors DPL Operations Segment Bar) -->
-          <div id="topUnitPills" class="top-unit-pills" aria-label="Quick unit selector">
+          <!-- Active Report Date Selector + Compact Head/Unit Switcher Pill Bar -->
+          <select id="topDateSelect" class="mini-select top-date-select hidden" aria-label="Active report date" title="Switch active dashboard report date"></select>
+          <div id="topUnitPills" class="top-unit-pills" aria-label="Quick head selector">
             <span class="hint-text" style="padding:4px 8px;">No Reports Uploaded</span>
           </div>
 
@@ -335,6 +336,33 @@
               <div class="kpi-label">Filtered SKUs</div>
               <div id="kpiRows" class="kpi-value">—</div>
               <div id="kpiNegCount" class="kpi-sub">— negative Net DO</div>
+            </div>
+          </section>
+
+          <!-- Head-Wise Breakdown (All, Best Buy, Market, Gift & Super Shop) -->
+          <section id="headWiseCard" class="card head-wise-card hidden" aria-label="Head-wise DO breakdown">
+            <div class="head-wise-header">
+              <div class="head-wise-title-wrap">
+                <h3>Head-Wise DO Breakdown</h3>
+                <span id="headWiseScopeBadge" class="badge">Active Filters</span>
+              </div>
+              <span class="hint-text">Click any head row to focus charts &amp; tables on that channel</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table compact head-wise-table" id="tableHeadWiseKpis">
+                <thead>
+                  <tr>
+                    <th>Head / Channel</th>
+                    <th class="num">Gross DO Value</th>
+                    <th class="num">Sales Return (SR)</th>
+                    <th class="num">Delivery / DC</th>
+                    <th class="num">Net DO Value</th>
+                    <th class="num">Net Realization</th>
+                    <th class="num">Filtered SKUs</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
             </div>
           </section>
         </div>

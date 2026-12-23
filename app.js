@@ -39,6 +39,7 @@
     users: [],
     insights: null,
     displayMode: localStorage.getItem("do_hub_display_mode") || "real_crore", // real_crore | real_abs | raw_1000
+    activeReportDate: "", // ISO date string of active dashboard date (defaults to newest date)
     selectedUnitIds: new Set(),
     activeView: "overview",
     filters: { ncgp: "ALL", company: "ALL", itemClass: "ALL", status: "ALL", search: "" },
@@ -235,6 +236,68 @@
     const m = String(isoStr || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!m) return String(isoStr || "").trim();
     return `${m[3]}-${m[2]}-${m[1].slice(2)}`;
+  }
+
+  // Friendly Head / Channel names matching business terminology (All, Best Buy, Market, Gift & Super Shop)
+  function getHeadDisplayName(unitName) {
+    const raw = String(unitName || "").trim();
+    if (/^all(\.net)?$/i.test(raw)) return "All";
+    if (/^best\s*buy(\.net)?$/i.test(raw)) return "Best Buy";
+    if (/^(mkt|market)(\.net)?$/i.test(raw)) return "Market";
+    if (/^gift\s*(&|and)\s*super\s*shop(\.net)?$/i.test(raw)) return "Gift & Super Shop";
+    return raw.replace(/\.net$/i, "").trim() || raw;
+  }
+
+  function getHeadSortOrder(unit) {
+    const raw = String(unit?.name || "").trim();
+    if (unit?.isAggregate || /^all(\.net)?$/i.test(raw)) return 0;
+    if (/best\s*buy/i.test(raw)) return 1;
+    if (/^(mkt|market)/i.test(raw)) return 2;
+    if (/gift|super\s*shop/i.test(raw)) return 3;
+    return 10;
+  }
+
+  function getUnitsForActiveDate() {
+    if (!state.units.length) return [];
+    const targetIso = state.activeReportDate;
+    const list = targetIso && targetIso !== "ALL"
+      ? state.units.filter((u) => parseReportDateInfo(u.reportDate, u.uploadedAt).iso === targetIso)
+      : state.units.slice();
+    return list.sort((a, b) => {
+      const oa = getHeadSortOrder(a), ob = getHeadSortOrder(b);
+      if (oa !== ob) return oa - ob;
+      const da = parseReportDateInfo(a.reportDate, a.uploadedAt).ts;
+      const db = parseReportDateInfo(b.reportDate, b.uploadedAt).ts;
+      if (db !== da) return db - da;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  function populateTopDateSelector() {
+    const sel = $("topDateSelect");
+    if (!sel) return;
+    const dateMap = new Map();
+    for (const u of state.units) {
+      const d = parseReportDateInfo(u.reportDate, u.uploadedAt);
+      const key = d.iso || "undated";
+      const cur = dateMap.get(key) || { iso: key, display: d.display, ts: d.ts, count: 0 };
+      cur.count++;
+      dateMap.set(key, cur);
+    }
+    const sorted = Array.from(dateMap.values()).sort((a, b) => b.ts - a.ts);
+    if (!sorted.length) {
+      sel.classList.add("hidden");
+      state.activeReportDate = "";
+      return;
+    }
+    sel.classList.toggle("hidden", sorted.length <= 1);
+    sel.innerHTML = sorted.map((d) =>
+      `<option value="${escapeHtml(d.iso)}">${escapeHtml(d.display)} (${d.count})</option>`
+    ).join("");
+    if (!state.activeReportDate || !dateMap.has(state.activeReportDate)) {
+      state.activeReportDate = sorted[0].iso;
+    }
+    sel.value = state.activeReportDate;
   }
   const escapeHtml = (str) =>
     String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -673,24 +736,33 @@
   }
 
   function applySmartDefaultSelection() {
-    if (!state.units.length) { state.selectedUnitIds.clear(); return; }
-    // Sort units newest report date first, then consolidated aggregate first
+    if (!state.units.length) {
+      state.selectedUnitIds.clear();
+      state.activeReportDate = "";
+      populateTopDateSelector();
+      return;
+    }
+    // Sort units newest report date first, then business head order (All, Best Buy, Market, Gift & Super Shop)
     state.units.sort((a, b) => {
       const da = parseReportDateInfo(a.reportDate, a.uploadedAt).ts;
       const db = parseReportDateInfo(b.reportDate, b.uploadedAt).ts;
       if (db !== da) return db - da;
-      if (Boolean(b.isAggregate) !== Boolean(a.isAggregate)) return b.isAggregate ? 1 : -1;
+      const oa = getHeadSortOrder(a), ob = getHeadSortOrder(b);
+      if (oa !== ob) return oa - ob;
       return a.name.localeCompare(b.name);
     });
-    const validIds = new Set(state.units.map((u) => u.id));
+
+    populateTopDateSelector();
+    const activeDateUnits = getUnitsForActiveDate();
+    const validIds = new Set(activeDateUnits.map((u) => u.id));
     for (const id of Array.from(state.selectedUnitIds)) {
       if (!validIds.has(id)) state.selectedUnitIds.delete(id);
     }
     if (state.selectedUnitIds.size > 0) return;
-    const agg = state.units.find((u) => u.isAggregate);
-    const hasSub = state.units.some((u) => !u.isAggregate);
+    const agg = activeDateUnits.find((u) => u.isAggregate);
+    const hasSub = activeDateUnits.some((u) => !u.isAggregate);
     if (agg && hasSub) state.selectedUnitIds.add(agg.id);
-    else state.units.forEach((u) => state.selectedUnitIds.add(u.id));
+    else activeDateUnits.forEach((u) => state.selectedUnitIds.add(u.id));
   }
 
   async function loadRetainedReports(showToast = false) {
@@ -837,7 +909,7 @@
 
   function getActiveFilteredRows() {
     const out = [];
-    for (const unit of state.units) {
+    for (const unit of getUnitsForActiveDate()) {
       if (!state.selectedUnitIds.has(unit.id)) continue;
       for (let i = 0; i < unit.rows.length; i++) {
         if (matchesCommonFilters(unit.rows[i])) out.push(unit.rows[i]);
@@ -848,7 +920,8 @@
 
   function populateFilterOptions() {
     const ncgps = new Set(), companies = new Set();
-    for (const u of state.units) {
+    const dateUnits = getUnitsForActiveDate();
+    for (const u of dateUnits) {
       if (state.selectedUnitIds.size && !state.selectedUnitIds.has(u.id)) continue;
       for (let i = 0; i < u.rows.length; i++) {
         ncgps.add(u.rows[i].NCGP_NAME);
@@ -870,7 +943,8 @@
 
   function populateCascadingClassOptions() {
     const classes = new Map(); // className -> skuCount
-    for (const u of state.units) {
+    const dateUnits = getUnitsForActiveDate();
+    for (const u of dateUnits) {
       if (state.selectedUnitIds.size && !state.selectedUnitIds.has(u.id)) continue;
       for (let i = 0; i < u.rows.length; i++) {
         const r = u.rows[i];
@@ -932,10 +1006,14 @@
 
   function renderAll() {
     const hasData = state.units.length > 0;
-    const totalRows = state.units.reduce((acc, u) => acc + u.rows.length, 0);
+    const dateUnits = getUnitsForActiveDate();
+    const activeDateInfo = dateUnits.length ? parseReportDateInfo(dateUnits[0].reportDate, dateUnits[0].uploadedAt) : null;
+    const totalRows = dateUnits.reduce((acc, u) => acc + u.rows.length, 0);
     $("navFileCount").textContent = String(state.units.length);
     $("datasetBadge").classList.toggle("hidden", !hasData);
-    $("datasetBadge").textContent = `${state.units.length} unit${state.units.length === 1 ? "" : "s"} · ${fmtInt(totalRows)} rows`;
+    $("datasetBadge").textContent = activeDateInfo
+      ? `${activeDateInfo.display} · ${dateUnits.length} head${dateUnits.length === 1 ? "" : "s"} · ${fmtInt(totalRows)} rows`
+      : `${state.units.length} unit${state.units.length === 1 ? "" : "s"}`;
     $("btnExportXlsx").disabled = !hasData;
 
     updateLayoutVisibility();
@@ -945,6 +1023,7 @@
 
     const rows = getActiveFilteredRows();
     renderKpis(rows);
+    renderHeadWiseKpis();
     renderOverviewCharts(rows);
     renderTopTables(rows);
     renderComparisonTab();
@@ -959,41 +1038,134 @@
   /* -------------------- Analytics Renderers -------------------- */
   function renderUnitChips() {
     const pillsWrap = $("topUnitPills");
-    if (!state.units.length) {
+    const dateUnits = getUnitsForActiveDate();
+    if (!dateUnits.length) {
       if (pillsWrap) pillsWrap.innerHTML = `<span class="hint-text" style="padding:4px 8px;">No Reports Uploaded</span>`;
       $("doubleCountBanner").classList.add("hidden");
       return;
     }
 
-    const selectedAgg = state.units.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
-    const selectedSub = state.units.some((u) => !u.isAggregate && state.selectedUnitIds.has(u.id));
-    const hasBoth = state.units.some((u) => u.isAggregate) && state.units.some((u) => !u.isAggregate);
+    const selectedAgg = dateUnits.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
+    const selectedSub = dateUnits.some((u) => !u.isAggregate && state.selectedUnitIds.has(u.id));
+    const hasBoth = dateUnits.some((u) => u.isAggregate) && dateUnits.some((u) => !u.isAggregate);
 
     if (selectedAgg && selectedSub) {
       $("doubleCountBanner").classList.remove("hidden");
-      $("doubleCountBanner").querySelector("span").textContent = "Consolidated unit (ALL.Net) is combined with sub-units — totals may double-count.";
+      $("doubleCountBanner").querySelector("span").textContent = "Consolidated head (All) is combined with individual heads — totals may double-count.";
     } else if (hasBoth && selectedAgg) {
       $("doubleCountBanner").classList.remove("hidden");
-      $("doubleCountBanner").querySelector("span").textContent = "Showing ALL.Net consolidated view. Click a unit pill in the top bar (e.g. Best Buy.Net or MKT.Net) to inspect individual channels.";
+      $("doubleCountBanner").querySelector("span").textContent = "Showing All (consolidated) totals in top KPIs. See Head-Wise Breakdown below or click Best Buy, Market, or Gift & Super Shop to focus.";
     } else {
       $("doubleCountBanner").classList.add("hidden");
     }
 
     if (pillsWrap) {
-      const nameCounts = new Map();
-      for (const u of state.units) nameCounts.set(u.name, (nameCounts.get(u.name) || 0) + 1);
-      pillsWrap.innerHTML = state.units.map((u) => {
+      pillsWrap.innerHTML = dateUnits.map((u) => {
         const active = state.selectedUnitIds.has(u.id);
-        const dupName = (nameCounts.get(u.name) || 0) > 1;
         const dInfo = parseReportDateInfo(u.reportDate, u.uploadedAt);
-        const pillLabel = dupName ? `${u.name} · ${dInfo.short}` : u.name;
+        const headLabel = getHeadDisplayName(u.name);
         return `
-          <button type="button" class="unit-pill-btn ${active ? "active" : ""}" data-unit-id="${u.id}" title="${escapeHtml(u.fileName)} · Date: ${escapeHtml(dInfo.display)} · Net DO: ${fmtMoneySummary(u.summary.NET_DO)}">
-            <span>${escapeHtml(pillLabel)}</span>
+          <button type="button" class="unit-pill-btn ${active ? "active" : ""}" data-unit-id="${u.id}" title="${escapeHtml(u.name)} (${escapeHtml(dInfo.display)}) · Net DO: ${fmtMoneySummary(u.summary.NET_DO)}">
+            <span>${escapeHtml(headLabel)}</span>
             <span class="unit-pill-cnt">${fmtInt(u.summary.skus)}</span>
           </button>`;
       }).join("");
     }
+  }
+
+  function renderHeadWiseKpis() {
+    const card = $("headWiseCard");
+    if (!card) return;
+    const dateUnits = getUnitsForActiveDate();
+    if (dateUnits.length < 2) {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+
+    const dInfo = parseReportDateInfo(dateUnits[0].reportDate, dateUnits[0].uploadedAt);
+    const filterParts = [dInfo.display];
+    if (state.filters.ncgp !== "ALL") filterParts.push(state.filters.ncgp);
+    if (state.filters.itemClass !== "ALL") filterParts.push(state.filters.itemClass);
+    if (state.filters.company !== "ALL") filterParts.push(`Co. ${state.filters.company}`);
+    if (state.filters.search) filterParts.push(`"${state.filters.search}"`);
+    filterParts.push(getScaleBadgeLabel());
+    if ($("headWiseScopeBadge")) $("headWiseScopeBadge").textContent = filterParts.join(" · ");
+
+    const items = dateUnits.map((u) => ({
+      unit: u,
+      headName: getHeadDisplayName(u.name),
+      sum: computeSummary(u.rows.filter(matchesCommonFilters)),
+      active: state.selectedUnitIds.has(u.id)
+    }));
+
+    const showAbsHint = state.displayMode === "real_crore";
+    let html = items.map(({ unit, headName, sum, active }) => {
+      const realz = sum.TOTAL_DO ? (sum.NET_DO / sum.TOTAL_DO) * 100 : 0;
+      const grossSub = showAbsHint ? `Abs: ${fmtMoneyItem(sum.TOTAL_DO)} · Qty ${fmtQty(sum.TOTAL_DO_QTY)}` : `Qty ${fmtQty(sum.TOTAL_DO_QTY)}`;
+      const netSub = showAbsHint ? `Abs: ${fmtMoneyItem(sum.NET_DO)} · Net Qty ${fmtQty(sum.NET_QTY)}` : `Net Qty ${fmtQty(sum.NET_QTY)}`;
+      return `
+        <tr class="head-row ${active ? "active-head" : ""}" data-select-head="${unit.id}" title="Click to focus dashboard on ${escapeHtml(headName)} (${escapeHtml(unit.name)})">
+          <td>
+            <span class="unit-mini-badge"><span class="unit-dot" style="background:${unit.color}"></span><strong>${escapeHtml(headName)}</strong></span>
+            ${unit.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}
+            ${active ? '<span class="pill-info" style="margin-left:4px;font-size:0.64rem;padding:1px 6px;">Selected</span>' : ""}
+          </td>
+          <td class="num">
+            <span class="hw-main">${fmtMoneySummary(sum.TOTAL_DO)}</span>
+            <span class="hw-sub">${grossSub}</span>
+          </td>
+          <td class="num">
+            <span class="hw-main text-amber">${fmtMoneySummary(sum.TOTAL_SR)}</span>
+            <span class="hw-sub">${fmtPct(sum.TOTAL_SR, sum.TOTAL_DO)} · Qty ${fmtQty(sum.TOTAL_SR_QTY)}</span>
+          </td>
+          <td class="num">
+            <span class="hw-main text-indigo">${fmtMoneySummary(sum.TOTAL_DC)}</span>
+            <span class="hw-sub">${fmtPct(sum.TOTAL_DC, sum.TOTAL_DO)} · Qty ${fmtQty(sum.TOTAL_DC_QTY)}</span>
+          </td>
+          <td class="num">
+            <span class="${sum.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(sum.NET_DO)}</span>
+            <span class="hw-sub">${netSub}</span>
+          </td>
+          <td class="num">
+            <span class="hw-main ${realz >= 0 ? "text-emerald" : "text-rose"}">${realz.toFixed(1)}%</span>
+            <span class="hw-sub">Net ÷ Gross</span>
+          </td>
+          <td class="num">
+            <span class="hw-main">${fmtInt(sum.skus)}</span>
+            <span class="hw-sub">${fmtInt(sum.negCount)} neg</span>
+          </td>
+        </tr>`;
+    }).join("");
+
+    // Show Other Channels / Unlisted Heads reconciliation row when All + sub-heads exist
+    const aggItem = items.find((x) => x.unit.isAggregate);
+    const subItems = items.filter((x) => !x.unit.isAggregate);
+    if (aggItem && subItems.length > 0) {
+      const subGross = subItems.reduce((a, b) => a + b.sum.TOTAL_DO, 0);
+      const subSr = subItems.reduce((a, b) => a + b.sum.TOTAL_SR, 0);
+      const subDc = subItems.reduce((a, b) => a + b.sum.TOTAL_DC, 0);
+      const subNet = subItems.reduce((a, b) => a + b.sum.NET_DO, 0);
+      const gapGross = aggItem.sum.TOTAL_DO - subGross;
+      const gapSr = aggItem.sum.TOTAL_SR - subSr;
+      const gapDc = aggItem.sum.TOTAL_DC - subDc;
+      const gapNet = aggItem.sum.NET_DO - subNet;
+      if (Math.abs(gapGross) > 0.01 || Math.abs(gapNet) > 0.01) {
+        const gapRealz = gapGross ? (gapNet / gapGross) * 100 : 0;
+        html += `
+          <tr class="head-summary-row">
+            <td><strong>Other Heads (Balance)</strong> <span class="hint-text">All − (${subItems.map((s) => escapeHtml(s.headName)).join(" + ")})</span></td>
+            <td class="num"><strong>${fmtMoneySummary(gapGross)}</strong></td>
+            <td class="num text-amber">${fmtMoneySummary(gapSr)}</td>
+            <td class="num text-indigo">${fmtMoneySummary(gapDc)}</td>
+            <td class="num"><strong class="${gapNet >= 0 ? "text-emerald" : "text-rose"}">${fmtMoneySummary(gapNet)}</strong></td>
+            <td class="num">${gapRealz.toFixed(1)}%</td>
+            <td class="num hint-text">—</td>
+          </tr>`;
+      }
+    }
+
+    $("tableHeadWiseKpis").querySelector("tbody").innerHTML = html;
   }
 
   function renderKpis(rows) {
@@ -1027,7 +1199,7 @@
 
     $("kpiRows").textContent = fmtInt(s.skus);
     $("kpiNegCount").textContent = `${fmtInt(s.negCount)} negative Net DO (${fmtPct(s.negCount, s.skus)})`;
-    const activeNames = state.units.filter((u) => state.selectedUnitIds.has(u.id)).map((u) => u.name);
+    const activeNames = getUnitsForActiveDate().filter((u) => state.selectedUnitIds.has(u.id)).map((u) => getHeadDisplayName(u.name));
     $("badgeWaterfallScope").textContent = activeNames.length ? `${activeNames.join(" + ")} · ${getScaleBadgeLabel()}` : "No Unit Selected";
   }
 
@@ -1036,12 +1208,13 @@
     Chart.defaults.font.family = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif';
     Chart.defaults.color = "#475569";
 
-    const unitStats = state.units.map((u) => ({ unit: u, sum: computeSummary(u.rows.filter(matchesCommonFilters)) }));
+    const dateUnits = getUnitsForActiveDate();
+    const unitStats = dateUnits.map((u) => ({ unit: u, label: getHeadDisplayName(u.name), sum: computeSummary(u.rows.filter(matchesCommonFilters)) }));
     destroyChart("units");
     state.charts.units = new Chart($("chartUnits"), {
       type: "bar",
       data: {
-        labels: unitStats.map((x) => x.unit.name),
+        labels: unitStats.map((x) => x.label),
         datasets: [
           { label: "Gross DO", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_DO)), backgroundColor: "#2563eb", borderRadius: 5 },
           { label: "Delivery / DC", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_DC)), backgroundColor: "#6366f1", borderRadius: 5 },
@@ -1152,14 +1325,15 @@
   }
 
   function renderComparisonTab() {
-    const unitSummaries = state.units.map((u) => ({ unit: u, sum: computeSummary(u.rows.filter(matchesCommonFilters)) }));
+    const dateUnits = getUnitsForActiveDate();
+    const unitSummaries = dateUnits.map((u) => ({ unit: u, headName: getHeadDisplayName(u.name), sum: computeSummary(u.rows.filter(matchesCommonFilters)) }));
     const agg = unitSummaries.find((x) => x.unit.isAggregate);
     const subs = unitSummaries.filter((x) => !x.unit.isAggregate);
 
-    let html = unitSummaries.map(({ unit, sum }) => `
+    let html = unitSummaries.map(({ unit, headName, sum }) => `
       <tr>
-        <td><span class="unit-mini-badge"><span class="unit-dot" style="background:${unit.color}"></span>${escapeHtml(unit.name)}</span>${unit.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}</td>
-        <td class="hint-text">${escapeHtml([unit.sheetName, unit.reportDate].filter(Boolean).join(" · ") || "—")}</td>
+        <td><span class="unit-mini-badge"><span class="unit-dot" style="background:${unit.color}"></span>${escapeHtml(headName)}</span>${unit.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}</td>
+        <td class="hint-text">${escapeHtml(parseReportDateInfo(unit.reportDate, unit.uploadedAt).display)}</td>
         <td class="num">${fmtInt(sum.skus)}</td><td class="num">${fmtMoneySummary(sum.TOTAL_DO)}</td>
         <td class="num">${fmtMoneySummary(sum.TOTAL_SR)}</td><td class="num">${fmtPct(sum.TOTAL_SR, sum.TOTAL_DO)}</td>
         <td class="num">${fmtMoneySummary(sum.TOTAL_DC)}</td><td class="num">${fmtPct(sum.TOTAL_DC, sum.TOTAL_DO)}</td>
@@ -1178,10 +1352,10 @@
         TOTAL_DC: agg.sum.TOTAL_DC - subTot.TOTAL_DC, NET_DO: agg.sum.NET_DO - subTot.NET_DO, NET_QTY: agg.sum.NET_QTY - subTot.NET_QTY
       };
       html += `
-        <tr class="row-total"><td>Uploaded Sub-Units Combined (${subs.length})</td><td>—</td><td class="num">${fmtInt(subTot.skus)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_SR)}</td><td class="num">${fmtPct(subTot.TOTAL_SR, subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_DC)}</td><td class="num">${fmtPct(subTot.TOTAL_DC, subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.NET_DO)}</td><td class="num">${fmtQty(subTot.NET_QTY)}</td></tr>
-        <tr><td><strong>Other Units Gap</strong> <span class="hint-text">(${escapeHtml(agg.unit.name)} − Sub-Units)</span></td><td>—</td><td class="num">—</td><td class="num">${fmtMoneySummary(gap.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(gap.TOTAL_SR)}</td><td class="num">${fmtPct(gap.TOTAL_SR, gap.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(gap.TOTAL_DC)}</td><td class="num">${fmtPct(gap.TOTAL_DC, gap.TOTAL_DO)}</td><td class="num"><strong>${fmtMoneySummary(gap.NET_DO)}</strong></td><td class="num">${fmtQty(gap.NET_QTY)}</td></tr>`;
+        <tr class="row-total"><td>Uploaded Sub-Heads Combined (${subs.length})</td><td>—</td><td class="num">${fmtInt(subTot.skus)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_SR)}</td><td class="num">${fmtPct(subTot.TOTAL_SR, subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.TOTAL_DC)}</td><td class="num">${fmtPct(subTot.TOTAL_DC, subTot.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(subTot.NET_DO)}</td><td class="num">${fmtQty(subTot.NET_QTY)}</td></tr>
+        <tr><td><strong>Other Heads Gap</strong> <span class="hint-text">(${escapeHtml(agg.headName)} − Sub-Heads)</span></td><td>—</td><td class="num">—</td><td class="num">${fmtMoneySummary(gap.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(gap.TOTAL_SR)}</td><td class="num">${fmtPct(gap.TOTAL_SR, gap.TOTAL_DO)}</td><td class="num">${fmtMoneySummary(gap.TOTAL_DC)}</td><td class="num">${fmtPct(gap.TOTAL_DC, gap.TOTAL_DO)}</td><td class="num"><strong>${fmtMoneySummary(gap.NET_DO)}</strong></td><td class="num">${fmtQty(gap.NET_QTY)}</td></tr>`;
       $("allGapNote").classList.remove("hidden");
-      $("allGapNote").innerHTML = `<strong>Reconciliation insight:</strong> Uploaded sub-units (${subs.map((s) => escapeHtml(s.unit.name)).join(" + ")}) account for <strong>${fmtPct(subTot.TOTAL_DO, agg.sum.TOTAL_DO)}</strong> of ${escapeHtml(agg.unit.name)}'s Gross DO. Remaining <strong>${fmtMoneySummary(gap.TOTAL_DO)}</strong> Gross DO (<strong>${fmtMoneySummary(gap.NET_DO)}</strong> Net DO) comes from other units.`;
+      $("allGapNote").innerHTML = `<strong>Reconciliation insight:</strong> Uploaded heads (${subs.map((s) => escapeHtml(s.headName)).join(" + ")}) account for <strong>${fmtPct(subTot.TOTAL_DO, agg.sum.TOTAL_DO)}</strong> of ${escapeHtml(agg.headName)}'s Gross DO. Remaining <strong>${fmtMoneySummary(gap.TOTAL_DO)}</strong> Gross DO (<strong>${fmtMoneySummary(gap.NET_DO)}</strong> Net DO) comes from other heads.`;
     } else {
       $("allGapNote").classList.add("hidden");
     }
@@ -1191,7 +1365,7 @@
     const isQtyMetric = metric === "NET_QTY";
     const fmtCell = (v) => isQtyMetric ? fmtQty(v) : (groupBy === "ITEM_ID" ? fmtMoneyItem(v) : fmtMoneySummary(v));
     const matrix = new Map();
-    for (const u of state.units) {
+    for (const u of dateUnits) {
       for (const r of u.rows.filter(matchesCommonFilters)) {
         const key = r[groupBy];
         let entry = matrix.get(key);
@@ -1200,10 +1374,10 @@
       }
     }
     const showGapCol = Boolean(agg && subs.length > 0);
-    const sortUnitId = agg ? agg.unit.id : state.units[0]?.id;
+    const sortUnitId = agg ? agg.unit.id : dateUnits[0]?.id;
     const rowsArr = Array.from(matrix.values()).sort((a, b) => Math.abs(b.vals[sortUnitId] || 0) - Math.abs(a.vals[sortUnitId] || 0)).slice(0, 100);
 
-    $("tableCrossUnit").querySelector("thead").innerHTML = `<tr><th>${groupBy === "NCGP_NAME" ? "NCGP / Brand" : groupBy === "ITEM_COMPANY" ? "Company" : groupBy === "ITEM_CLASS_NAME" ? "Item Class" : "Item"}</th>${state.units.map((u) => `<th class="num">${escapeHtml(u.name)}</th>`).join("")}${showGapCol ? `<th class="num">Other Units Gap</th>` : ""}</tr>`;
+    $("tableCrossUnit").querySelector("thead").innerHTML = `<tr><th>${groupBy === "NCGP_NAME" ? "Group (NCGP)" : groupBy === "ITEM_COMPANY" ? "Company" : groupBy === "ITEM_CLASS_NAME" ? "Item Class" : "Item"}</th>${dateUnits.map((u) => `<th class="num">${escapeHtml(getHeadDisplayName(u.name))}</th>`).join("")}${showGapCol ? `<th class="num">Other Heads Gap</th>` : ""}</tr>`;
     $("tableCrossUnit").querySelector("tbody").innerHTML = rowsArr.length
       ? rowsArr.map((row) => {
           let gapHtml = "";
@@ -1211,9 +1385,9 @@
             const gVal = (row.vals[agg.unit.id] || 0) - subs.reduce((acc, s) => acc + (row.vals[s.unit.id] || 0), 0);
             gapHtml = `<td class="num ${gVal < 0 ? "text-rose" : ""}">${fmtCell(gVal)}</td>`;
           }
-          return `<tr><td class="item-cell"><span class="item-title" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span>${row.subLabel ? `<span class="item-code">${escapeHtml(row.subLabel)}</span>` : ""}</td>${state.units.map((u) => { const v = row.vals[u.id] || 0; return `<td class="num ${v < 0 ? "text-rose" : v === 0 ? "hint-text" : ""}">${v === 0 ? "—" : fmtCell(v)}</td>`; }).join("")}${gapHtml}</tr>`;
+          return `<tr><td class="item-cell"><span class="item-title" title="${escapeHtml(row.label)}">${escapeHtml(row.label)}</span>${row.subLabel ? `<span class="item-code">${escapeHtml(row.subLabel)}</span>` : ""}</td>${dateUnits.map((u) => { const v = row.vals[u.id] || 0; return `<td class="num ${v < 0 ? "text-rose" : v === 0 ? "hint-text" : ""}">${v === 0 ? "—" : fmtCell(v)}</td>`; }).join("")}${gapHtml}</tr>`;
         }).join("")
-      : `<tr><td colspan="${state.units.length + 2}" class="hint-text">No matching records.</td></tr>`;
+      : `<tr><td colspan="${dateUnits.length + 2}" class="hint-text">No matching records.</td></tr>`;
   }
 
   function renderPivotTab(rows) {
@@ -2442,18 +2616,44 @@
     $("btnExportCsv").addEventListener("click", () => exportFiltered("csv"));
     $("btnRefreshData").addEventListener("click", () => { closeProfileDd(); loadRetainedReports(true); loadReportHistory(); });
 
-    // Topbar Unit Pills
+    // Topbar Active Report Date Selector & Head Pills + Head-Wise Breakdown Clicks
+    if ($("topDateSelect")) {
+      $("topDateSelect").addEventListener("change", (e) => {
+        state.activeReportDate = e.target.value;
+        state.selectedUnitIds.clear();
+        const dateUnits = getUnitsForActiveDate();
+        const agg = dateUnits.find((u) => u.isAggregate);
+        if (agg) state.selectedUnitIds.add(agg.id);
+        else dateUnits.forEach((u) => state.selectedUnitIds.add(u.id));
+        state.explorerPage = 1;
+        populateFilterOptions();
+        renderAll();
+      });
+    }
+    if ($("tableHeadWiseKpis")) {
+      $("tableHeadWiseKpis").addEventListener("click", (e) => {
+        const row = e.target.closest("tr[data-select-head]");
+        if (!row) return;
+        const id = Number(row.dataset.selectHead);
+        state.selectedUnitIds.clear();
+        state.selectedUnitIds.add(id);
+        state.explorerPage = 1;
+        populateFilterOptions();
+        renderAll();
+      });
+    }
     $("topUnitPills").addEventListener("click", (e) => {
       const chip = e.target.closest("[data-unit-id]");
       if (!chip) return;
       const id = Number(chip.dataset.unitId);
+      const dateUnits = getUnitsForActiveDate();
       if (state.selectedUnitIds.has(id)) {
         if (state.selectedUnitIds.size > 1) state.selectedUnitIds.delete(id);
-        else { toast("At least one unit must stay selected."); return; }
+        else { toast("At least one head must stay selected."); return; }
       } else {
-        const clicked = state.units.find((u) => u.id === id);
+        const clicked = dateUnits.find((u) => u.id === id);
         if (!e.shiftKey && !e.ctrlKey && !e.metaKey && clicked) {
-          const onlyAgg = state.selectedUnitIds.size === 1 && state.units.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
+          const onlyAgg = state.selectedUnitIds.size === 1 && dateUnits.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
           if (clicked.isAggregate || onlyAgg) { state.selectedUnitIds.clear(); state.selectedUnitIds.add(id); }
           else state.selectedUnitIds.add(id);
         } else state.selectedUnitIds.add(id);
