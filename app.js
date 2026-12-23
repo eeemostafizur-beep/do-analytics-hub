@@ -2081,12 +2081,13 @@
       if (!h.ok) throw new Error("Backend API unavailable");
       const hData = await h.json().catch(() => ({}));
       if ($("authDbStatus")) {
-        $("authDbStatus").innerHTML = `<span class="live-dot"></span><span>Connected to ${hData.database === "postgres" ? "PostgreSQL Cloud" : "Local SQLite"} Storage</span>`;
+        const dbLabel = hData.database === "neon" ? "Neon PostgreSQL Cloud" : hData.database === "postgres" ? "PostgreSQL Cloud" : "Local SQLite";
+        $("authDbStatus").innerHTML = `<span class="live-dot"></span><span>Connected to ${dbLabel}</span>`;
       }
     } catch (_) {
       if ($("authDbStatus")) {
         $("authDbStatus").classList.add("error");
-        $("authDbStatus").innerHTML = `<span>Backend API not reachable at this URL — open <strong>https://do-analytics-app.onrender.com</strong></span>`;
+        $("authDbStatus").innerHTML = `<span>Backend API not reachable — check your deployment URL</span>`;
       }
     }
     await loadPublicCms();

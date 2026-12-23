@@ -693,7 +693,8 @@ def app_js():
 def healthz():
     with DBConnection() as db:
         db.fetchone("SELECT 1 AS ok")
-    return jsonify({"ok": True, "database": "postgres" if USE_POSTGRES else "sqlite"})
+    db_kind = "neon" if "neon.tech" in DATABASE_URL else ("postgres" if USE_POSTGRES else "sqlite")
+    return jsonify({"ok": True, "database": db_kind})
 
 
 # ---------------------------------------------------------------------------
@@ -1616,9 +1617,27 @@ def api_admin_delete_user(user_id: int):
     return jsonify({"ok": True})
 
 
-# Initialize database tables and seed defaults on startup
-init_db()
+_DB_INITIALIZED = False
+
+
+def ensure_db_ready():
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
+    init_db()
+    _DB_INITIALIZED = True
+
+
+@app.before_request
+def _ensure_db_on_request():
+    # Skip DB init for static frontend asset fetches so initial shell loads instantaneously
+    if request.path in ("/", "/styles.css", "/app.js", "/favicon.ico"):
+        return None
+    ensure_db_ready()
+    return None
+
 
 if __name__ == "__main__":
+    ensure_db_ready()
     port = int(os.environ.get("PORT", "8080"))
     app.run(host="0.0.0.0", port=port, debug=False)

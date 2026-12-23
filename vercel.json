@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
+  "functions": {
+    "server.py": {
+      "maxDuration": 60,
+      "includeFiles": "{index.html,styles.css,app.js}"
+    }
+  }
+}
