@@ -33,6 +33,30 @@ SESSION_DAYS = 7
 
 VALID_ROLES = ("super_admin", "admin", "analyst", "viewer")
 
+# Group (NCGP) merge rules: normalized lowercase key -> canonical target Group name
+GROUP_MERGE_PATTERNS = (
+    (re.compile(r"^pride[\s\-_]*2$", re.IGNORECASE), "Passion"),
+)
+
+
+def normalize_ncgp_name(name: str) -> str:
+    s = str(name or "").strip()
+    if not s:
+        return "Unassigned"
+    for pattern, target in GROUP_MERGE_PATTERNS:
+        if pattern.fullmatch(s):
+            return target
+    return s
+
+
+def normalize_rows_groups(rows: list) -> list:
+    if not isinstance(rows, list):
+        return rows
+    for r in rows:
+        if isinstance(r, dict) and "NCGP_NAME" in r:
+            r["NCGP_NAME"] = normalize_ncgp_name(r.get("NCGP_NAME"))
+    return rows
+
 DEFAULT_CMS = {
     "site_title": "DPL Operations",
     "site_subtitle": "DO & Sales BI",
@@ -1451,7 +1475,7 @@ def api_all_reports_data():
     reports = []
     for r in rows:
         item = serialize_report_meta(r)
-        item["rows"] = json.loads(gzip.decompress(bytes(r["rows_gzip"])).decode("utf-8"))
+        item["rows"] = normalize_rows_groups(json.loads(gzip.decompress(bytes(r["rows_gzip"])).decode("utf-8")))
         reports.append(item)
 
     payload = json.dumps({"reports": reports}).encode("utf-8")
@@ -1490,6 +1514,7 @@ def api_upload_report():
             rows = json.loads(rows_raw)
         if not isinstance(rows, list) or len(rows) == 0:
             return jsonify({"error": "Report contains no valid item rows."}), 400
+        rows = normalize_rows_groups(rows)
     except Exception:
         return jsonify({"error": "Invalid report JSON payload."}), 400
 
@@ -1786,7 +1811,7 @@ def api_history_rows(history_id: int):
     if not row or not row["rows_gzip"]:
         return jsonify({"error": "Historical snapshot data not available."}), 404
     meta = serialize_history_meta(row)
-    rows = json.loads(gzip.decompress(bytes(row["rows_gzip"])).decode("utf-8"))
+    rows = normalize_rows_groups(json.loads(gzip.decompress(bytes(row["rows_gzip"])).decode("utf-8")))
     payload = json.dumps({"snapshot": meta, "rows": rows}).encode("utf-8")
     if "gzip" in request.headers.get("Accept-Encoding", ""):
         return Response(

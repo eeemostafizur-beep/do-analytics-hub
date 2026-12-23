@@ -238,6 +238,14 @@
     return `${m[3]}-${m[2]}-${m[1].slice(2)}`;
   }
 
+  // Group (NCGP) merge rules: Pride 2 -> Passion
+  function normalizeGroupName(name) {
+    const s = String(name || "").trim();
+    if (!s) return "Unassigned";
+    if (/^pride[\s\-_]*2$/i.test(s)) return "Passion";
+    return s;
+  }
+
   // Friendly Head / Channel names matching business terminology (All, Best Buy, Market, Gift & Super Shop)
   function getHeadDisplayName(unitName) {
     const raw = String(unitName || "").trim();
@@ -718,7 +726,7 @@
         ITEM_NAME: itemName || itemId || "Unnamed Item",
         ITEM_CLASS_NAME: String(pickField(norm, ["ITEM_CLASS_NAME", "CLASS_NAME", "CATEGORY", "ITEM_CLASS"]) || "Uncategorized").trim(),
         ITEM_CLASS_ID: String(pickField(norm, ["ITEM_CLASS_ID", "CLASS_ID"]) || "").trim(),
-        NCGP_NAME: String(pickField(norm, ["NCGP_NAME", "BRAND", "GROUP_NAME", "NCGP", "PRODUCT_GROUP"]) || "Unassigned").trim(),
+        NCGP_NAME: normalizeGroupName(pickField(norm, ["NCGP_NAME", "BRAND", "GROUP_NAME", "NCGP", "PRODUCT_GROUP"]) || "Unassigned"),
         ITEM_COMPANY: String(pickField(norm, ["ITEM_COMPANY", "COMPANY", "COMPANY_CODE", "CO"]) || "N/A").trim(),
         TOTAL_DO: totalDo, TOTAL_DO_QTY: totalDoQty,
         TOTAL_SR: totalSr, TOTAL_SR_QTY: totalSrQty,
