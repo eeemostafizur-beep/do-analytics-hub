@@ -12,13 +12,13 @@
   ];
 
   const VIEW_META = {
-    overview: { title: "Overview & Charts", subtitle: "Multi-Unit Delivery Order, Sales Return & Dispatch Analysis", isAnalytics: true },
+    overview: { title: "Dashboard", subtitle: "Multi-Unit Delivery Order, Sales Return & Dispatch Analysis", isAnalytics: true },
     compare: { title: "Unit Comparison", subtitle: "Side-by-side scorecard & cross-unit reconciliation matrix", isAnalytics: true },
-    "history-compare": { title: "Compare with Previous Report", subtitle: "Period-over-period & version-to-version variance intelligence", isAnalytics: false },
-    groups: { title: "Group & Class Pivot", subtitle: "Sort & drill down by Group (NCGP) > Item Class DO values", isAnalytics: true },
-    explorer: { title: "Item Explorer", subtitle: "Searchable, sortable SKU-level DO data with Excel/CSV export", isAnalytics: true },
-    files: { title: "Upload & File History", subtitle: "Retained DO Excel library with full version audit trail & restore", isAnalytics: false },
-    insights: { title: "Visitor Insights", subtitle: "Real-time usage analytics, daily traffic trends & activity logs", isAnalytics: false },
+    "history-compare": { title: "Historical Comparison", subtitle: "Compare any report snapshot against previous uploads", isAnalytics: false },
+    groups: { title: "Group > Item Class", subtitle: "Sort & drill down by Group (NCGP) > Item Class DO values", isAnalytics: true },
+    explorer: { title: "Item Analysis", subtitle: "Searchable, sortable SKU-level DO data with Excel/CSV export", isAnalytics: true },
+    files: { title: "Data Upload & History", subtitle: "Permanently retained DO Excel files with full version history & restore", isAnalytics: false },
+    insights: { title: "Visitor Analytics", subtitle: "Real-time usage analytics, daily traffic trends & activity logs", isAnalytics: false },
     admin: { title: "User Management", subtitle: "Create accounts, assign roles, and control access", isAnalytics: false },
     cms: { title: "Admin CMS", subtitle: "Manage portal branding, announcements, theme & sign-up rules", isAnalytics: false }
   };
@@ -216,10 +216,10 @@
   /* -------------------- CMS Application -------------------- */
   function applyCms(cms) {
     state.cms = cms || {};
-    const title = cms.site_title || "DO Analytics Hub";
-    const sub = cms.site_subtitle || "RFL DO Intelligence";
-    document.title = `${title} — ${sub}`;
-    document.body.dataset.theme = cms.accent_theme || "blue";
+    const title = cms.site_title || "DPL Operations";
+    const sub = cms.site_subtitle || "DO & Sales BI";
+    document.title = `${title} | ${sub}`;
+    document.body.dataset.theme = cms.accent_theme || "indigo";
 
     $("authSiteTitle").textContent = title;
     $("authSiteHeadline").textContent = cms.login_headline || "";
@@ -278,6 +278,7 @@
   /* -------------------- Auth Flow -------------------- */
   function showAuthScreen(mode = "login") {
     state.user = null;
+    if ($("sessionLoader")) $("sessionLoader").classList.add("hidden");
     $("appShell").classList.add("hidden");
     $("authScreen").classList.remove("hidden");
     setAuthMode(mode);
@@ -299,6 +300,7 @@
 
   function enterApp(user) {
     state.user = user;
+    if ($("sessionLoader")) $("sessionLoader").classList.add("hidden");
     $("authScreen").classList.add("hidden");
     $("appShell").classList.remove("hidden");
     renderUserChrome();
@@ -317,6 +319,8 @@
     const initials = (u.fullName || u.email).split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0].toUpperCase()).join("") || "U";
     $("userAvatar").textContent = initials;
     $("userName").textContent = u.fullName;
+    if ($("ddUserName")) $("ddUserName").textContent = u.fullName;
+    if ($("userRoleText")) $("userRoleText").textContent = ROLE_LABELS[u.role] || u.role;
     $("userEmail").textContent = u.email;
     const badge = $("userRoleBadge");
     badge.textContent = ROLE_LABELS[u.role] || u.role;
@@ -661,9 +665,9 @@
 
     updateLayoutVisibility();
     renderFilesLibrary();
+    renderUnitChips();
     if (!hasData) return;
 
-    renderUnitChips();
     const rows = getActiveFilteredRows();
     renderKpis(rows);
     renderOverviewCharts(rows);
@@ -679,6 +683,13 @@
 
   /* -------------------- Analytics Renderers -------------------- */
   function renderUnitChips() {
+    const pillsWrap = $("topUnitPills");
+    if (!state.units.length) {
+      if (pillsWrap) pillsWrap.innerHTML = `<span class="hint-text" style="padding:4px 8px;">No Reports Uploaded</span>`;
+      $("doubleCountBanner").classList.add("hidden");
+      return;
+    }
+
     const selectedAgg = state.units.some((u) => u.isAggregate && state.selectedUnitIds.has(u.id));
     const selectedSub = state.units.some((u) => !u.isAggregate && state.selectedUnitIds.has(u.id));
     const hasBoth = state.units.some((u) => u.isAggregate) && state.units.some((u) => !u.isAggregate);
@@ -688,23 +699,21 @@
       $("doubleCountBanner").querySelector("span").textContent = "Consolidated unit (ALL.Net) is combined with sub-units — totals may double-count.";
     } else if (hasBoth && selectedAgg) {
       $("doubleCountBanner").classList.remove("hidden");
-      $("doubleCountBanner").querySelector("span").textContent = "Showing ALL.Net consolidated view. Click sub-units to inspect individual channels.";
+      $("doubleCountBanner").querySelector("span").textContent = "Showing ALL.Net consolidated view. Click a unit pill in the top bar (e.g. Best Buy.Net or MKT.Net) to inspect individual channels.";
     } else {
       $("doubleCountBanner").classList.add("hidden");
     }
 
-    $("unitChips").innerHTML = state.units.map((u) => {
-      const active = state.selectedUnitIds.has(u.id);
-      const netClass = u.summary.NET_DO >= 0 ? "text-emerald" : "text-rose";
-      return `
-        <div class="unit-chip ${active ? "active" : ""}" data-unit-id="${u.id}">
-          <span class="unit-dot" style="background:${u.color}"></span>
-          <div class="unit-chip-info">
-            <span class="unit-chip-name">${escapeHtml(u.name)}${u.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}</span>
-            <span class="unit-chip-meta">${fmtInt(u.summary.skus)} SKUs · Net DO: <strong class="${netClass}">${fmtMoneySummary(u.summary.NET_DO)}</strong>${u.reportDate ? ` · ${escapeHtml(u.reportDate)}` : ""}</span>
-          </div>
-        </div>`;
-    }).join("");
+    if (pillsWrap) {
+      pillsWrap.innerHTML = state.units.map((u) => {
+        const active = state.selectedUnitIds.has(u.id);
+        return `
+          <button type="button" class="unit-pill-btn ${active ? "active" : ""}" data-unit-id="${u.id}" title="${escapeHtml(u.fileName)} · Net DO: ${fmtMoneySummary(u.summary.NET_DO)}">
+            <span>${escapeHtml(u.name)}</span>
+            <span class="unit-pill-cnt">${fmtInt(u.summary.skus)}</span>
+          </button>`;
+      }).join("");
+    }
   }
 
   function renderKpis(rows) {
@@ -1703,20 +1712,43 @@
       finally { btn.disabled = false; btn.textContent = "Create Account"; }
     });
 
-    // Sidebar navigation & toggle
+    // Sidebar navigation & mobile drawer
     document.querySelectorAll(".nav-item").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
-    $("btnCollapseSidebar").addEventListener("click", () => $("sidebar").classList.toggle("collapsed"));
     $("btnMobileMenu").addEventListener("click", () => { $("sidebar").classList.add("mobile-open"); $("sidebarBackdrop").classList.remove("hidden"); });
-    $("sidebarBackdrop").addEventListener("click", () => { $("sidebar").classList.remove("mobile-open"); $("sidebarBackdrop").classList.add("hidden"); });
+    const closeMobileSidebar = () => { $("sidebar").classList.remove("mobile-open"); $("sidebarBackdrop").classList.add("hidden"); };
+    $("sidebarBackdrop").addEventListener("click", closeMobileSidebar);
+    if ($("btnCloseMobileSidebar")) $("btnCloseMobileSidebar").addEventListener("click", closeMobileSidebar);
 
-    $("btnLogout").addEventListener("click", async () => {
+    // Top-right User Profile Dropdown
+    const closeProfileDd = () => {
+      if ($("profileDropdown")) $("profileDropdown").classList.add("hidden");
+      if ($("btnProfileMenu")) $("btnProfileMenu").setAttribute("aria-expanded", "false");
+    };
+    if ($("btnProfileMenu")) {
+      $("btnProfileMenu").addEventListener("click", (e) => {
+        e.stopPropagation();
+        const dd = $("profileDropdown");
+        const willOpen = dd.classList.contains("hidden");
+        dd.classList.toggle("hidden", !willOpen);
+        $("btnProfileMenu").setAttribute("aria-expanded", String(willOpen));
+      });
+      document.addEventListener("click", (e) => {
+        if (!e.target.closest(".profile-menu-wrap")) closeProfileDd();
+      });
+    }
+
+    const doLogout = async () => {
+      closeProfileDd();
+      closeMobileSidebar();
       await apiFetch("/api/auth/logout", { method: "POST" }).catch(() => {});
       state.units = []; state.selectedUnitIds.clear();
       showAuthScreen("login");
       toast("Signed out.");
-    });
+    };
+    $("btnLogout").addEventListener("click", doLogout);
+    if ($("btnLogoutMobile")) $("btnLogoutMobile").addEventListener("click", doLogout);
 
-    $("btnOpenPasswordModal").addEventListener("click", () => { $("formChangePassword").reset(); openModal("modalPassword"); });
+    $("btnOpenPasswordModal").addEventListener("click", () => { closeProfileDd(); $("formChangePassword").reset(); openModal("modalPassword"); });
     $("formChangePassword").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
@@ -1761,10 +1793,10 @@
     });
     $("btnExportXlsx").addEventListener("click", () => exportFiltered("xlsx"));
     $("btnExportCsv").addEventListener("click", () => exportFiltered("csv"));
-    $("btnRefreshData").addEventListener("click", () => { loadRetainedReports(true); loadReportHistory(); });
+    $("btnRefreshData").addEventListener("click", () => { closeProfileDd(); loadRetainedReports(true); loadReportHistory(); });
 
-    // Unit chips
-    $("unitChips").addEventListener("click", (e) => {
+    // Topbar Unit Pills
+    $("topUnitPills").addEventListener("click", (e) => {
       const chip = e.target.closest("[data-unit-id]");
       if (!chip) return;
       const id = Number(chip.dataset.unitId);
@@ -2043,6 +2075,20 @@
   /* -------------------- Bootstrap -------------------- */
   async function init() {
     bindEvents();
+    // Verify backend API + database connectivity
+    try {
+      const h = await fetch("/healthz", { credentials: "same-origin" });
+      if (!h.ok) throw new Error("Backend API unavailable");
+      const hData = await h.json().catch(() => ({}));
+      if ($("authDbStatus")) {
+        $("authDbStatus").innerHTML = `<span class="live-dot"></span><span>Connected to ${hData.database === "postgres" ? "PostgreSQL Cloud" : "Local SQLite"} Storage</span>`;
+      }
+    } catch (_) {
+      if ($("authDbStatus")) {
+        $("authDbStatus").classList.add("error");
+        $("authDbStatus").innerHTML = `<span>Backend API not reachable at this URL — open <strong>https://do-analytics-app.onrender.com</strong></span>`;
+      }
+    }
     await loadPublicCms();
     try {
       const data = await apiFetch("/api/auth/me");

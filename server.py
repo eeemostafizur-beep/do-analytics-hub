@@ -31,15 +31,15 @@ SESSION_DAYS = 7
 VALID_ROLES = ("super_admin", "admin", "analyst", "viewer")
 
 DEFAULT_CMS = {
-    "site_title": "DO Analytics Hub",
-    "site_subtitle": "RFL DO Intelligence",
-    "login_headline": "Multi-Unit Delivery Order Intelligence & Retained Excel Archive",
-    "login_notice": "Uploaded DO Excel files are retained securely on the server for all authorized team accounts.",
+    "site_title": "DPL Operations",
+    "site_subtitle": "DO & Sales BI",
+    "login_headline": "Durable Plastic Ltd. — Unit DO Analysis & Retained Excel Archive",
+    "login_notice": "Uploaded DO Excel files are retained permanently in PostgreSQL for all authorized team accounts.",
     "upload_guidelines": "Upload unit DO Summary Excel reports (.xlsx, .xls, .csv). Every upload is versioned in History so you can audit changes and compare against previous reports anytime.",
     "announcement_enabled": "false",
     "announcement_type": "info",
     "announcement_text": "",
-    "accent_theme": "blue",
+    "accent_theme": "indigo",
     "allow_registration": "true",
     "default_signup_role": "analyst",
     "currency_label": "Value",
@@ -404,14 +404,17 @@ def init_db():
                 )
             """)
 
-        # Seed default CMS settings idempotently
+        # Seed default CMS settings idempotently (refresh system defaults only, never overwrite admin edits)
         now_val = utc_iso()
         for k, v in DEFAULT_CMS.items():
             db.execute(
                 """
                 INSERT INTO cms_settings (key, value, updated_by_email, updated_at)
                 VALUES (%s, %s, 'system', %s)
-                ON CONFLICT (key) DO NOTHING
+                ON CONFLICT (key) DO UPDATE SET
+                    value = EXCLUDED.value,
+                    updated_at = EXCLUDED.updated_at
+                WHERE cms_settings.updated_by_email = 'system'
                 """,
                 (k, v, now_val),
             )

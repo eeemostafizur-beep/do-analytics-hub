@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DO Analytics Hub — Multi-Unit Delivery Order Analysis</title>
+  <meta name="theme-color" content="#0f2d5e" />
+  <title>DPL Operations | Unit DO &amp; Sales Analysis</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -12,21 +13,22 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <!-- ================= AUTH GATE SCREEN ================= -->
+  <!-- ================= VERIFYING SESSION LOADER ================= -->
+  <div id="sessionLoader" class="session-loader">
+    <div class="loader-inner">
+      <div class="spinner"></div>
+      <p>Verifying session...</p>
+    </div>
+  </div>
+
+  <!-- ================= AUTH GATE SCREEN (DPL Operations Style) ================= -->
   <div id="authScreen" class="auth-screen hidden">
     <div class="auth-card">
       <div class="auth-brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 3v18h18" />
-            <rect x="7" y="10" width="3" height="7" rx="1" />
-            <rect x="12" y="6" width="3" height="11" rx="1" />
-            <rect x="17" y="13" width="3" height="4" rx="1" />
-          </svg>
-        </div>
+        <div class="brand-mark-dpl" aria-hidden="true">DPL</div>
         <div>
-          <h1 id="authSiteTitle">DO Analytics Hub</h1>
-          <p id="authSiteHeadline">Multi-Unit Delivery Order Intelligence &amp; Retained Excel Archive</p>
+          <h1 id="authSiteTitle">DPL Operations</h1>
+          <p id="authSiteHeadline">Durable Plastic Ltd. — Unit DO Analysis &amp; Retained Excel Archive</p>
         </div>
       </div>
 
@@ -41,7 +43,7 @@
       <form id="loginForm" class="auth-form">
         <div class="form-field">
           <label for="loginEmail">Work Email</label>
-          <input id="loginEmail" type="email" required autocomplete="email" placeholder="name@rflgroupbd.com" />
+          <input id="loginEmail" type="email" required autocomplete="email" placeholder="rfl1125@rflgroupbd.com" />
         </div>
         <div class="form-field">
           <label for="loginPassword">Password</label>
@@ -71,108 +73,118 @@
         <button id="btnRegSubmit" type="submit" class="btn btn-primary btn-lg btn-full">Create Account</button>
       </form>
 
+      <div class="auth-db-pill" id="authDbStatus">
+        <span class="live-dot"></span>
+        <span>Connected to PostgreSQL Cloud Storage</span>
+      </div>
+
       <p id="authSiteNotice" class="auth-footnote">
-        Uploaded DO Excel files are retained securely on the server for all authorized team accounts.
+        Uploaded DO Excel files are retained permanently in PostgreSQL for all authorized team accounts.
       </p>
     </div>
   </div>
 
-  <!-- ================= MAIN APP SHELL WITH SIDEBAR ================= -->
+  <!-- ================= MAIN APP SHELL (DPL Operations Light Sidebar) ================= -->
   <div id="appShell" class="app-shell hidden">
     <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
 
-    <!-- Left Sidebar -->
+    <!-- Left White Sidebar (w-60 border-r border-slate-200 bg-white) -->
     <aside id="sidebar" class="sidebar" aria-label="Main navigation">
       <div class="sidebar-top">
         <div class="sidebar-brand">
-          <div class="brand-mark" aria-hidden="true">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 3v18h18" />
-              <rect x="7" y="10" width="3" height="7" rx="1" />
-              <rect x="12" y="6" width="3" height="11" rx="1" />
-              <rect x="17" y="13" width="3" height="4" rx="1" />
-            </svg>
-          </div>
+          <div class="brand-mark-dpl" aria-hidden="true">DPL</div>
           <div class="sidebar-brand-text">
-            <span id="sidebarSiteTitle" class="sidebar-title">DO Analytics Hub</span>
-            <span id="sidebarSiteSubtitle" class="sidebar-sub">RFL DO Intelligence</span>
+            <span id="sidebarSiteTitle" class="sidebar-title">DPL Operations</span>
+            <span id="sidebarSiteSubtitle" class="sidebar-sub">DO &amp; Sales BI</span>
           </div>
         </div>
-        <button id="btnCollapseSidebar" class="icon-btn sidebar-toggle" title="Collapse sidebar" aria-label="Toggle sidebar">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-        </button>
+        <button id="btnCloseMobileSidebar" class="icon-btn mobile-only" aria-label="Close menu">&times;</button>
       </div>
 
       <nav class="sidebar-nav">
-        <div class="nav-section">
-          <div class="nav-section-label">Analytics</div>
-          <button class="nav-item active" data-view="overview">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-            <span class="nav-text">Overview &amp; Charts</span>
-          </button>
-          <button class="nav-item" data-view="compare">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-left">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+            <span class="nav-text">Dashboard</span>
+          </span>
+        </button>
+
+        <button class="nav-item" data-view="compare">
+          <span class="nav-left">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
             <span class="nav-text">Unit Comparison</span>
-          </button>
-          <button class="nav-item" data-view="history-compare">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
-            <span class="nav-text">Compare w/ Previous</span>
-          </button>
-          <button class="nav-item" data-view="groups">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-            <span class="nav-text">Group &amp; Class Pivot</span>
-          </button>
-          <button class="nav-item" data-view="explorer">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
-            <span class="nav-text">Item Explorer</span>
-          </button>
-        </div>
+          </span>
+        </button>
 
-        <div class="nav-section">
-          <div class="nav-section-label">Data &amp; History</div>
-          <button class="nav-item" data-view="files">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
-            <span class="nav-text">Upload &amp; File History</span>
-            <span id="navFileCount" class="nav-badge">0</span>
-          </button>
-        </div>
+        <button class="nav-item" data-view="groups">
+          <span class="nav-left">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span class="nav-text">Group &gt; Item Class</span>
+          </span>
+        </button>
 
-        <div id="navAdminSection" class="nav-section hidden">
-          <div class="nav-section-label">Administration</div>
-          <button class="nav-item" data-view="insights">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-            <span class="nav-text">Visitor Insights</span>
-          </button>
-          <button class="nav-item" data-view="admin">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span class="nav-text">User Management</span>
-          </button>
+        <button class="nav-item" data-view="explorer">
+          <span class="nav-left">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/></svg>
+            <span class="nav-text">Item Analysis</span>
+          </span>
+        </button>
+
+        <button class="nav-item" data-view="history-compare">
+          <span class="nav-left">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            <span class="nav-text">Historical Comparison</span>
+          </span>
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <button class="nav-item" data-view="files">
+          <span class="nav-left">
+            <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+            <span class="nav-text">Data Upload &amp; History</span>
+          </span>
+          <span id="navFileCount" class="nav-count-pill">0</span>
+        </button>
+
+        <!-- Admin & Super Admin Section (DPL Operations pill style) -->
+        <div id="navAdminSection" class="nav-admin-group hidden">
+          <div class="nav-divider"></div>
           <button class="nav-item" data-view="cms">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span class="nav-text">Admin CMS</span>
+            <span class="nav-left">
+              <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span class="nav-text">Admin CMS</span>
+            </span>
+            <span class="tag-cms">CMS</span>
+          </button>
+
+          <button class="nav-item" data-view="insights">
+            <span class="nav-left">
+              <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <span class="nav-text">Visitor Analytics</span>
+            </span>
+            <span class="tag-super">SUPER</span>
+          </button>
+
+          <button class="nav-item" data-view="admin">
+            <span class="nav-left">
+              <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span class="nav-text">User Management</span>
+            </span>
+            <span class="tag-super">SUPER</span>
           </button>
         </div>
       </nav>
 
-      <!-- Account Footer -->
+      <!-- Mobile-only logout + Clean DPL Operations Footer -->
       <div class="sidebar-footer">
-        <div class="user-card">
-          <div id="userAvatar" class="user-avatar">SA</div>
-          <div class="user-meta">
-            <div id="userName" class="user-name">Super Admin</div>
-            <div id="userEmail" class="user-email">rfl1125@rflgroupbd.com</div>
-            <span id="userRoleBadge" class="role-badge role-super_admin">Super Admin</span>
-          </div>
-        </div>
-        <div class="sidebar-footer-actions">
-          <button id="btnOpenPasswordModal" class="sidebar-mini-btn" title="Change Password">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            <span>Password</span>
-          </button>
-          <button id="btnLogout" class="sidebar-mini-btn danger" title="Sign Out">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-            <span>Sign Out</span>
-          </button>
+        <button id="btnLogoutMobile" class="btn-logout-mobile mobile-only-flex" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          Log Out
+        </button>
+        <div class="sidebar-footer-line">
+          <span class="live-dot"></span>
+          <span id="sidebarFooterText">DPL Operations • PostgreSQL Cloud</span>
         </div>
       </div>
     </aside>
@@ -184,58 +196,81 @@
         <span id="cmsAnnouncementText"></span>
       </div>
 
-      <!-- Top Header -->
+      <!-- Sticky White Header Bar (DPL Operations Style) -->
       <header class="topbar">
+        <!-- Left Controls: Mobile Hamburger + Unit Switcher + Scale Toggle -->
         <div class="topbar-left">
           <button id="btnMobileMenu" class="icon-btn mobile-only" aria-label="Open menu">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
-          <div>
-            <h2 id="viewTitle">Overview &amp; Charts</h2>
-            <p id="viewSubtitle" class="subtitle">Multi-Unit Delivery Order, Sales Return &amp; Dispatch Analysis</p>
+
+          <!-- Compact Unit Switcher Pill Bar (mirrors DPL Operations Segment Bar) -->
+          <div id="topUnitPills" class="top-unit-pills" aria-label="Quick unit selector">
+            <span class="hint-text" style="padding:4px 8px;">No Reports Uploaded</span>
+          </div>
+
+          <!-- Scale Toggle (mirrors DPL Operations K / Exact Units toggle) -->
+          <div id="scaleModeToggle" class="segmented scale-toggle" role="group" aria-label="Value display scale" title="Switch between Real values (×1,000) in Crore/Absolute and Excel Raw (÷1,000)">
+            <button type="button" class="seg-btn active" data-scale="real_crore">Real (Crore)</button>
+            <button type="button" class="seg-btn" data-scale="real_abs">Exact Amount</button>
+            <button type="button" class="seg-btn" data-scale="raw_1000">K (÷1,000)</button>
           </div>
         </div>
 
+        <!-- Right Controls: Upload + Export + User Profile Menu -->
         <div class="topbar-actions">
-          <div id="scaleModeToggle" class="segmented scale-toggle" role="group" aria-label="Value display scale" title="Switch between Real values (×1,000) in Crore/Absolute and Raw Excel values (÷1,000)">
-            <button type="button" class="seg-btn active" data-scale="real_crore">Real (Crore)</button>
-            <button type="button" class="seg-btn" data-scale="real_abs">Real (Absolute)</button>
-            <button type="button" class="seg-btn" data-scale="raw_1000">÷ 1,000 (Raw)</button>
-          </div>
-          <span id="datasetBadge" class="status-pill hidden">0 units · 0 rows</span>
-          <label id="btnUploadTop" class="btn btn-primary" for="fileInput">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            Upload DO Excel
+          <label id="btnUploadTop" class="btn btn-primary btn-sm" for="fileInput">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Upload Excel
           </label>
           <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" multiple hidden />
-          <button id="btnExportXlsx" class="btn btn-secondary" disabled title="Export currently filtered data to Excel">
-            Export Excel
+          <button id="btnExportXlsx" class="btn btn-secondary btn-sm" disabled title="Export currently filtered data to Excel">
+            Export
           </button>
-          <button id="btnRefreshData" class="btn btn-ghost" title="Reload retained files from server">
-            Refresh
-          </button>
+
+          <!-- User Profile Dropdown (mirrors DPL Operations top-right UserProfileMenu) -->
+          <div class="profile-menu-wrap">
+            <button id="btnProfileMenu" class="profile-trigger" type="button" aria-haspopup="true" aria-expanded="false">
+              <span id="userAvatar" class="user-avatar">SA</span>
+              <span class="profile-trigger-text">
+                <span id="userName" class="profile-name">Super Admin</span>
+                <span id="userRoleText" class="profile-role">Super Admin</span>
+              </span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div id="profileDropdown" class="profile-dropdown hidden">
+              <div class="profile-dd-head">
+                <div id="ddUserName" class="profile-dd-name">Super Admin</div>
+                <div id="userEmail" class="profile-dd-email">rfl1125@rflgroupbd.com</div>
+                <span id="userRoleBadge" class="role-badge role-super_admin">Super Admin</span>
+              </div>
+              <div class="profile-dd-actions">
+                <button id="btnRefreshData" class="dd-btn" type="button">Sync from Database</button>
+                <button id="btnOpenPasswordModal" class="dd-btn" type="button">Change Password</button>
+                <button id="btnLogout" class="dd-btn danger" type="button">Log Out</button>
+              </div>
+            </div>
+          </div>
         </div>
       </header>
 
       <!-- Main Scrollable Content -->
       <main class="main-content">
+        <!-- Page Title Row -->
+        <div class="page-head">
+          <div>
+            <h1 id="viewTitle">Dashboard</h1>
+            <p id="viewSubtitle" class="subtitle">Multi-Unit Delivery Order, Sales Return &amp; Dispatch Analysis</p>
+          </div>
+          <span id="datasetBadge" class="status-pill hidden">0 units · 0 rows</span>
+        </div>
+
         <!-- ANALYTICS SHARED HEADER -->
         <div id="analyticsChrome" class="hidden">
-          <section class="units-bar card">
-            <div class="units-bar-header">
-              <div class="units-bar-title">
-                <span class="section-label">Retained Units</span>
-                <span id="doubleCountBanner" class="warn-pill hidden">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                  <span></span>
-                </span>
-              </div>
-              <div class="units-bar-actions">
-                <span class="hint-text">Click a unit chip to switch active view · Files are versioned in database</span>
-              </div>
-            </div>
-            <div id="unitChips" class="unit-chips"></div>
-          </section>
+          <div id="doubleCountBanner" class="warn-banner hidden">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span></span>
+          </div>
 
           <section class="filters-bar card">
             <div class="filter-group">
@@ -297,7 +332,7 @@
               <div id="kpiRealizationSub" class="kpi-sub">Net DO ÷ Gross DO</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">Filtered Records</div>
+              <div class="kpi-label">Filtered SKUs</div>
               <div id="kpiRows" class="kpi-value">—</div>
               <div id="kpiNegCount" class="kpi-sub">— negative Net DO</div>
             </div>
@@ -308,7 +343,7 @@
         <section id="emptyState" class="empty-state hidden">
           <div id="dropZone" class="dropzone" tabindex="0" role="button" aria-label="Upload DO Excel files">
             <div class="dropzone-icon">
-              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                 <polyline points="14 2 14 8 20 8"/>
                 <path d="M12 18v-6"/>
@@ -319,7 +354,7 @@
             <p>
               Drop multiple <code>.xlsx</code>, <code>.xls</code>, or <code>.csv</code> files from your units
               (e.g. <strong>ALL.Net</strong>, <strong>Best Buy.Net</strong>, <strong>MKT.Net</strong>).
-              Every uploaded file is versioned and retained permanently so you can track history and compare against previous reports.
+              Every uploaded file is saved permanently in PostgreSQL with full version history.
             </p>
             <div id="emptyUploadActions" class="dropzone-actions">
               <label class="btn btn-primary btn-lg" for="fileInput">Choose Excel Files</label>
@@ -330,7 +365,7 @@
           </div>
         </section>
 
-        <!-- VIEW 1: Overview & Charts -->
+        <!-- VIEW 1: Dashboard (Overview & Charts) -->
         <section id="view-overview" class="view-panel active">
           <div class="charts-grid-2">
             <div class="card chart-card">
@@ -360,8 +395,8 @@
             <div class="card chart-card">
               <div class="card-header">
                 <div>
-                  <h3>Top 12 NCGP / Brand Groups</h3>
-                  <p>Click any bar to filter the dashboard by brand</p>
+                  <h3>Top 12 Group (NCGP) Breakdown</h3>
+                  <p>Click any bar to filter the dashboard by Group</p>
                 </div>
                 <select id="ncgpChartMetric" class="mini-select">
                   <option value="NET_DO">By Net DO</option>
@@ -389,15 +424,13 @@
               <div class="card-header">
                 <div>
                   <h3>Top 10 Items — Highest Net DO</h3>
-                  <p>Click any row to inspect in Item Explorer</p>
+                  <p>Click any row to inspect in Item Analysis</p>
                 </div>
               </div>
               <div class="table-scroll">
                 <table class="data-table compact" id="tableTopPos">
                   <thead>
-                    <tr>
-                      <th>Item</th><th>Brand</th><th class="num">Gross DO</th><th class="num">Net DO</th><th class="num">Net Qty</th>
-                    </tr>
+                    <tr><th>Item</th><th>Group</th><th class="num">Gross DO</th><th class="num">Net DO</th><th class="num">Net Qty</th></tr>
                   </thead>
                   <tbody></tbody>
                 </table>
@@ -414,9 +447,7 @@
               <div class="table-scroll">
                 <table class="data-table compact" id="tableTopNeg">
                   <thead>
-                    <tr>
-                      <th>Item</th><th>Brand</th><th class="num">Gross DO</th><th class="num">DC + SR</th><th class="num">Net DO</th>
-                    </tr>
+                    <tr><th>Item</th><th>Group</th><th class="num">Gross DO</th><th class="num">DC + SR</th><th class="num">Net DO</th></tr>
                   </thead>
                   <tbody></tbody>
                 </table>
@@ -431,7 +462,7 @@
             <div class="card-header">
               <div>
                 <h3>Unit Summary Scorecard</h3>
-                <p>Side-by-side totals across every retained unit (respecting brand, company &amp; class filters)</p>
+                <p>Side-by-side totals across every retained unit (respecting Group, Class &amp; Company filters)</p>
               </div>
             </div>
             <div class="table-scroll">
@@ -451,11 +482,11 @@
             <div class="card-header">
               <div>
                 <h3>Cross-Unit Matrix</h3>
-                <p>Compare units side-by-side by Brand Group, Company Code, Item Class, or SKU</p>
+                <p>Compare units side-by-side by Group, Company Code, Item Class, or SKU</p>
               </div>
               <div class="inline-controls">
                 <select id="compareGroupBy" class="mini-select">
-                  <option value="NCGP_NAME">Group by NCGP / Brand</option>
+                  <option value="NCGP_NAME">Group by Group (NCGP)</option>
                   <option value="ITEM_COMPANY">Group by Company Code</option>
                   <option value="ITEM_CLASS_NAME">Group by Item Class (Top 100)</option>
                   <option value="ITEM_ID">Group by Item SKU (Top 100)</option>
@@ -478,13 +509,13 @@
           </div>
         </section>
 
-        <!-- VIEW 3: Compare with Previous Report (NEW) -->
+        <!-- VIEW 3: Historical Comparison -->
         <section id="view-history-compare" class="view-panel">
-          <div class="card compare-selector-card">
+          <div class="card">
             <div class="card-header">
               <div>
                 <h3>Report-vs-Previous Variance Comparison</h3>
-                <p>Select any two retained report snapshots (e.g., today's upload vs previous version or earlier date) to analyze growth, declines, and SKU movements</p>
+                <p>Select any two retained report snapshots to analyze growth, declines, and SKU movements</p>
               </div>
               <div class="inline-controls">
                 <button id="btnSwapCompare" class="btn btn-secondary btn-sm">Swap A ⇄ B</button>
@@ -514,68 +545,31 @@
 
           <div id="compareResultsWrap" class="hidden" style="margin-top:16px;">
             <section class="kpi-grid">
-              <div class="kpi-card">
-                <div class="kpi-label">Δ Gross DO</div>
-                <div id="cmpGrossDelta" class="kpi-value">—</div>
-                <div id="cmpGrossSub" class="kpi-sub">—</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-label">Δ Sales Return</div>
-                <div id="cmpSrDelta" class="kpi-value">—</div>
-                <div id="cmpSrSub" class="kpi-sub">—</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-label">Δ Delivery / DC</div>
-                <div id="cmpDcDelta" class="kpi-value">—</div>
-                <div id="cmpDcSub" class="kpi-sub">—</div>
-              </div>
-              <div class="kpi-card kpi-highlight">
-                <div class="kpi-label">Δ Net DO Variance</div>
-                <div id="cmpNetDelta" class="kpi-value">—</div>
-                <div id="cmpNetSub" class="kpi-sub">—</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-label">Δ Net Qty</div>
-                <div id="cmpQtyDelta" class="kpi-value">—</div>
-                <div id="cmpQtySub" class="kpi-sub">—</div>
-              </div>
-              <div class="kpi-card">
-                <div class="kpi-label">SKU Movement</div>
-                <div id="cmpSkuMove" class="kpi-value">—</div>
-                <div id="cmpSkuSub" class="kpi-sub">—</div>
-              </div>
+              <div class="kpi-card"><div class="kpi-label">Δ Gross DO</div><div id="cmpGrossDelta" class="kpi-value">—</div><div id="cmpGrossSub" class="kpi-sub">—</div></div>
+              <div class="kpi-card"><div class="kpi-label">Δ Sales Return</div><div id="cmpSrDelta" class="kpi-value">—</div><div id="cmpSrSub" class="kpi-sub">—</div></div>
+              <div class="kpi-card"><div class="kpi-label">Δ Delivery / DC</div><div id="cmpDcDelta" class="kpi-value">—</div><div id="cmpDcSub" class="kpi-sub">—</div></div>
+              <div class="kpi-card kpi-highlight"><div class="kpi-label">Δ Net DO Variance</div><div id="cmpNetDelta" class="kpi-value">—</div><div id="cmpNetSub" class="kpi-sub">—</div></div>
+              <div class="kpi-card"><div class="kpi-label">Δ Net Qty</div><div id="cmpQtyDelta" class="kpi-value">—</div><div id="cmpQtySub" class="kpi-sub">—</div></div>
+              <div class="kpi-card"><div class="kpi-label">SKU Movement</div><div id="cmpSkuMove" class="kpi-value">—</div><div id="cmpSkuSub" class="kpi-sub">—</div></div>
             </section>
 
             <div class="charts-grid-2">
               <div class="card chart-card">
-                <div class="card-header">
-                  <div>
-                    <h3>Previous (A) vs Current (B) Totals</h3>
-                    <p id="cmpChartLabels">Side-by-side financial summary</p>
-                  </div>
-                </div>
+                <div class="card-header"><div><h3>Previous (A) vs Current (B) Totals</h3><p id="cmpChartLabels">Side-by-side financial summary</p></div></div>
                 <div class="chart-wrap"><canvas id="chartCompareTotals"></canvas></div>
               </div>
               <div class="card chart-card">
-                <div class="card-header">
-                  <div>
-                    <h3>Top 12 Brand Net DO Variances</h3>
-                    <p>Biggest positive gainers (green) &amp; declines (red)</p>
-                  </div>
-                </div>
+                <div class="card-header"><div><h3>Top 12 Group Net DO Variances</h3><p>Biggest positive gainers (green) &amp; declines (red)</p></div></div>
                 <div class="chart-wrap"><canvas id="chartCompareBrands"></canvas></div>
               </div>
             </div>
 
             <div class="card">
               <div class="card-header">
-                <div>
-                  <h3>Detailed Variance Breakdown</h3>
-                  <p id="cmpTableMeta">Showing variance rows</p>
-                </div>
+                <div><h3>Detailed Variance Breakdown</h3><p id="cmpTableMeta">Showing variance rows</p></div>
                 <div class="inline-controls">
                   <div class="segmented" id="cmpBreakdownToggle">
-                    <button class="seg-btn active" data-mode="NCGP_NAME">By Brand</button>
+                    <button class="seg-btn active" data-mode="NCGP_NAME">By Group</button>
                     <button class="seg-btn" data-mode="ITEM_CLASS_NAME">By Class</button>
                     <button class="seg-btn" data-mode="ITEM_ID">By Item SKU</button>
                   </div>
@@ -586,23 +580,13 @@
                     <option value="NEW">New in Current</option>
                     <option value="DROPPED">Dropped from Previous</option>
                   </select>
-                  <input id="cmpSearch" type="search" class="mini-select" style="width:200px;" placeholder="Filter brand/item..." />
+                  <input id="cmpSearch" type="search" class="mini-select" style="width:190px;" placeholder="Filter group/item..." />
                 </div>
               </div>
               <div class="table-scroll">
                 <table class="data-table" id="tableVariance">
                   <thead>
-                    <tr>
-                      <th>Group / Item</th>
-                      <th>Status</th>
-                      <th class="num">Prev Gross DO</th>
-                      <th class="num">Curr Gross DO</th>
-                      <th class="num">Prev Net DO</th>
-                      <th class="num">Curr Net DO</th>
-                      <th class="num">Δ Net DO</th>
-                      <th class="num">Δ %</th>
-                      <th class="num">Δ Net Qty</th>
-                    </tr>
+                    <tr><th>Group / Item</th><th>Status</th><th class="num">Prev Gross DO</th><th class="num">Curr Gross DO</th><th class="num">Prev Net DO</th><th class="num">Curr Net DO</th><th class="num">Δ Net DO</th><th class="num">Δ %</th><th class="num">Δ Net Qty</th></tr>
                   </thead>
                   <tbody></tbody>
                 </table>
@@ -611,13 +595,13 @@
           </div>
         </section>
 
-        <!-- VIEW 4: Group & Class Pivot -->
+        <!-- VIEW 4: Group > Item Class Pivot -->
         <section id="view-groups" class="view-panel">
           <div class="card">
             <div class="card-header">
               <div>
                 <h3>Group (NCGP) &gt; Item Class DO Analysis</h3>
-                <p id="pivotSubtitle">Expand any Group to inspect every Item Class DO value, or click an Item Class to drill down to SKUs</p>
+                <p id="pivotSubtitle">Expand any Group to inspect every Item Class DO value, or click an Item Class to view SKUs</p>
               </div>
               <div class="inline-controls">
                 <div class="segmented" id="pivotGroupToggle">
@@ -649,12 +633,12 @@
           </div>
         </section>
 
-        <!-- VIEW 5: Item Explorer -->
+        <!-- VIEW 5: Item Analysis -->
         <section id="view-explorer" class="view-panel">
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>Item-Level DO Explorer</h3>
+                <h3>Item-Level DO Analysis</h3>
                 <p id="explorerMeta">Showing 0 items</p>
               </div>
               <div class="inline-controls">
@@ -671,7 +655,7 @@
               <table class="data-table sortable" id="tableExplorer">
                 <thead>
                   <tr>
-                    <th data-sort="unit">Unit</th><th data-sort="ITEM_ID">Item ID</th><th data-sort="ITEM_NAME">Item Name</th><th data-sort="NCGP_NAME">Brand</th><th data-sort="ITEM_CLASS_NAME">Class</th><th data-sort="ITEM_COMPANY">Co.</th><th class="num" data-sort="TOTAL_DO">Gross DO</th><th class="num" data-sort="TOTAL_SR">SR</th><th class="num" data-sort="TOTAL_DC">DC</th><th class="num" data-sort="NET_DO">Net DO</th><th class="num" data-sort="NET_QTY">Net Qty</th>
+                    <th data-sort="unit">Unit</th><th data-sort="ITEM_ID">Item ID</th><th data-sort="ITEM_NAME">Item Name</th><th data-sort="NCGP_NAME">Group</th><th data-sort="ITEM_CLASS_NAME">Item Class</th><th data-sort="ITEM_COMPANY">Co.</th><th class="num" data-sort="TOTAL_DO">Gross DO</th><th class="num" data-sort="TOTAL_SR">SR</th><th class="num" data-sort="TOTAL_DC">DC</th><th class="num" data-sort="NET_DO">Net DO</th><th class="num" data-sort="NET_QTY">Net Qty</th>
                   </tr>
                 </thead>
                 <tbody></tbody>
@@ -687,14 +671,14 @@
           </div>
         </section>
 
-        <!-- VIEW 6: Upload & File History (UPGRADED) -->
+        <!-- VIEW 6: Data Upload & History -->
         <section id="view-files" class="view-panel">
           <div id="filesUploadBox" class="card upload-banner">
             <div class="upload-banner-info">
               <h3>Upload &amp; Retain DO Excel Reports</h3>
-              <p id="cmsUploadGuidelines">Upload unit DO Summary Excel reports (.xlsx, .xls, .csv). Every upload is versioned in History so you can audit changes and compare against previous reports anytime.</p>
+              <p id="cmsUploadGuidelines">Upload unit DO Summary Excel reports (.xlsx, .xls, .csv). Every upload is stored permanently in PostgreSQL and versioned in History.</p>
               <div class="upload-note-row">
-                <input id="uploadNotesInput" type="text" placeholder="Optional upload note (e.g., Final Dec 20 closing, Revised after DC sync)..." />
+                <input id="uploadNotesInput" type="text" placeholder="Optional upload note (e.g., Dec 20 closing, Revised after DC sync)..." />
                 <label class="btn btn-primary" for="fileInput">Select Excel Files</label>
               </div>
             </div>
@@ -702,31 +686,22 @@
 
           <div class="card" style="margin-top: 16px;">
             <div class="card-header">
-              <div>
-                <h3>Active Retained Files</h3>
-                <p id="filesLibraryMeta">0 active files retained in database</p>
-              </div>
-              <span class="badge">Persistent PostgreSQL Archive</span>
+              <div><h3>Active Retained Files</h3><p id="filesLibraryMeta">0 active files retained in database</p></div>
+              <span class="badge">PostgreSQL Cloud Storage</span>
             </div>
             <div class="table-scroll">
               <table class="data-table" id="tableRetainedFiles">
                 <thead>
-                  <tr>
-                    <th>Unit</th><th>Original Filename</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Net DO</th><th class="num">Size</th><th>Uploaded By</th><th>Uploaded At</th><th class="num">Actions</th>
-                  </tr>
+                  <tr><th>Unit</th><th>Original Filename</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Net DO</th><th class="num">Size</th><th>Uploaded By</th><th>Uploaded At</th><th class="num">Actions</th></tr>
                 </thead>
                 <tbody></tbody>
               </table>
             </div>
           </div>
 
-          <!-- Full Version History Timeline -->
           <div class="card" style="margin-top: 16px;">
             <div class="card-header">
-              <div>
-                <h3>Upload &amp; Version History Audit Log</h3>
-                <p id="historyMeta">Complete history of every upload, replacement, restore, and removal</p>
-              </div>
+              <div><h3>Upload &amp; Version History Audit Log</h3><p id="historyMeta">Complete history of every upload, replacement, restore, and removal</p></div>
               <div class="inline-controls">
                 <select id="historyFilterUnit" class="mini-select"><option value="ALL">All Units</option></select>
                 <select id="historyFilterAction" class="mini-select">
@@ -741,9 +716,7 @@
             <div class="table-scroll">
               <table class="data-table" id="tableFileHistory">
                 <thead>
-                  <tr>
-                    <th>Ver</th><th>Action</th><th>Unit</th><th>Filename</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Net DO</th><th>Uploaded By</th><th>Timestamp &amp; Notes</th><th class="num">Actions</th>
-                  </tr>
+                  <tr><th>Ver</th><th>Action</th><th>Unit</th><th>Filename</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Net DO</th><th>Uploaded By</th><th>Timestamp &amp; Notes</th><th class="num">Actions</th></tr>
                 </thead>
                 <tbody></tbody>
               </table>
@@ -751,14 +724,11 @@
           </div>
         </section>
 
-        <!-- VIEW 7: Visitor Insights (NEW — Admin/Super Admin) -->
+        <!-- VIEW 7: Visitor Analytics -->
         <section id="view-insights" class="view-panel">
           <div class="card" style="margin-bottom:16px; padding:14px 18px;">
             <div class="card-header" style="margin-bottom:0; align-items:center;">
-              <div>
-                <h3>Traffic, Usage &amp; Activity Analytics</h3>
-                <p>Track logins, page views, uploads, downloads, and team engagement</p>
-              </div>
+              <div><h3>Visitor Analytics &amp; Usage Insights</h3><p>Track logins, page views, uploads, downloads, and team engagement</p></div>
               <div class="inline-controls">
                 <select id="insightsDays" class="mini-select">
                   <option value="7">Last 7 Days</option>
@@ -766,129 +736,62 @@
                   <option value="90">Last 90 Days</option>
                   <option value="365">Last 365 Days</option>
                 </select>
-                <button id="btnRefreshInsights" class="btn btn-secondary btn-sm">Refresh Insights</button>
+                <button id="btnRefreshInsights" class="btn btn-secondary btn-sm">Refresh</button>
               </div>
             </div>
           </div>
 
           <section class="kpi-grid">
-            <div class="kpi-card">
-              <div class="kpi-label">Page &amp; View Visits</div>
-              <div id="insPageViews" class="kpi-value">0</div>
-              <div class="kpi-sub">Total navigation hits</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Unique Visitors</div>
-              <div id="insUnique" class="kpi-value text-indigo">0</div>
-              <div class="kpi-sub">Distinct users / IPs</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Active Team Users</div>
-              <div id="insActiveUsers" class="kpi-value text-emerald">0</div>
-              <div class="kpi-sub">Authenticated accounts</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Excel Uploads</div>
-              <div id="insUploads" class="kpi-value">0</div>
-              <div class="kpi-sub">Files ingested</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Excel Downloads</div>
-              <div id="insDownloads" class="kpi-value text-amber">0</div>
-              <div class="kpi-sub">Original files fetched</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Exports &amp; Compares</div>
-              <div id="insExports" class="kpi-value">0</div>
-              <div class="kpi-sub">Analysis actions</div>
-            </div>
+            <div class="kpi-card"><div class="kpi-label">Page &amp; View Visits</div><div id="insPageViews" class="kpi-value">0</div><div class="kpi-sub">Total navigation hits</div></div>
+            <div class="kpi-card"><div class="kpi-label">Unique Visitors</div><div id="insUnique" class="kpi-value text-indigo">0</div><div class="kpi-sub">Distinct users / IPs</div></div>
+            <div class="kpi-card"><div class="kpi-label">Active Team Users</div><div id="insActiveUsers" class="kpi-value text-emerald">0</div><div class="kpi-sub">Authenticated accounts</div></div>
+            <div class="kpi-card"><div class="kpi-label">Excel Uploads</div><div id="insUploads" class="kpi-value">0</div><div class="kpi-sub">Files ingested</div></div>
+            <div class="kpi-card"><div class="kpi-label">Excel Downloads</div><div id="insDownloads" class="kpi-value text-amber">0</div><div class="kpi-sub">Original files fetched</div></div>
+            <div class="kpi-card"><div class="kpi-label">Exports &amp; Compares</div><div id="insExports" class="kpi-value">0</div><div class="kpi-sub">Analysis actions</div></div>
           </section>
 
           <div class="charts-grid-2">
-            <div class="card chart-card">
-              <div class="card-header">
-                <div>
-                  <h3>Daily Visits &amp; Actions Trend</h3>
-                  <p>Page views vs uploads/downloads/exports over time</p>
-                </div>
-              </div>
-              <div class="chart-wrap"><canvas id="chartInsightsDaily"></canvas></div>
-            </div>
-            <div class="card chart-card">
-              <div class="card-header">
-                <div>
-                  <h3>Most Visited Sections</h3>
-                  <p>Which dashboard modules your team uses most</p>
-                </div>
-              </div>
-              <div class="chart-wrap"><canvas id="chartInsightsViews"></canvas></div>
-            </div>
+            <div class="card chart-card"><div class="card-header"><div><h3>Daily Visits &amp; Actions Trend</h3><p>Page views vs uploads/downloads/exports</p></div></div><div class="chart-wrap"><canvas id="chartInsightsDaily"></canvas></div></div>
+            <div class="card chart-card"><div class="card-header"><div><h3>Most Visited Sections</h3><p>Most-used dashboard modules</p></div></div><div class="chart-wrap"><canvas id="chartInsightsViews"></canvas></div></div>
           </div>
 
           <div class="charts-grid-2">
             <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>Most Active Users</h3>
-                  <p>Top authenticated team members in selected period</p>
-                </div>
-              </div>
+              <div class="card-header"><div><h3>Most Active Users</h3><p>Top authenticated team members</p></div></div>
               <div class="table-scroll">
                 <table class="data-table compact" id="tableInsightsUsers">
-                  <thead>
-                    <tr>
-                      <th>User</th><th>Role</th><th class="num">Events</th><th class="num">Uploads</th><th class="num">Downloads</th><th>Last Seen</th>
-                    </tr>
-                  </thead>
+                  <thead><tr><th>User</th><th>Role</th><th class="num">Events</th><th class="num">Uploads</th><th class="num">Downloads</th><th>Last Seen</th></tr></thead>
                   <tbody></tbody>
                 </table>
               </div>
             </div>
 
             <div class="card">
-              <div class="card-header">
-                <div>
-                  <h3>Device &amp; Browser Breakdown</h3>
-                  <p>Client platforms accessing DO Analytics Hub</p>
-                </div>
-              </div>
+              <div class="card-header"><div><h3>Device &amp; Browser Breakdown</h3><p>Client platforms accessing the portal</p></div></div>
               <div class="device-grid">
-                <div>
-                  <div class="section-label" style="margin-bottom:8px;">Browsers</div>
-                  <div id="insightsBrowsers" class="mini-bar-list"></div>
-                </div>
-                <div>
-                  <div class="section-label" style="margin-bottom:8px;">Devices</div>
-                  <div id="insightsDevices" class="mini-bar-list"></div>
-                </div>
+                <div><div class="section-label" style="margin-bottom:8px;">Browsers</div><div id="insightsBrowsers" class="mini-bar-list"></div></div>
+                <div><div class="section-label" style="margin-bottom:8px;">Devices</div><div id="insightsDevices" class="mini-bar-list"></div></div>
               </div>
             </div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <div>
-                <h3>Recent Visitor &amp; Activity Log</h3>
-                <p>Latest 100 tracked events with IP address &amp; client metadata</p>
-              </div>
+              <div><h3>Recent Visitor &amp; Activity Log</h3><p>Latest 100 tracked events with IP address &amp; client metadata</p></div>
               <select id="insightsLogFilter" class="mini-select">
                 <option value="ALL">All Events</option>
                 <option value="login">Logins</option>
                 <option value="register">Sign Ups</option>
-                <option value="view_change">View Navigation</option>
+                <option value="view_change">Navigation</option>
                 <option value="upload">Uploads</option>
                 <option value="download">Downloads</option>
                 <option value="export">Exports</option>
-                <option value="compare">Report Compares</option>
+                <option value="compare">Compares</option>
               </select>
             </div>
             <div class="table-scroll">
               <table class="data-table compact" id="tableInsightsLog">
-                <thead>
-                  <tr>
-                    <th>Time</th><th>User</th><th>Event</th><th>Section</th><th>IP Address</th><th>Client</th>
-                  </tr>
-                </thead>
+                <thead><tr><th>Time</th><th>User</th><th>Event</th><th>Section</th><th>IP Address</th><th>Client</th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -898,31 +801,16 @@
         <!-- VIEW 8: User Management -->
         <section id="view-admin" class="view-panel">
           <div class="kpi-grid kpi-grid-3">
-            <div class="kpi-card">
-              <div class="kpi-label">Total Accounts</div>
-              <div id="adminTotalUsers" class="kpi-value">0</div>
-              <div class="kpi-sub">Registered users</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Active Users</div>
-              <div id="adminActiveUsers" class="kpi-value text-emerald">0</div>
-              <div class="kpi-sub">Can sign in now</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Admins &amp; Super Admins</div>
-              <div id="adminPowerUsers" class="kpi-value text-indigo">0</div>
-              <div class="kpi-sub">Management privileges</div>
-            </div>
+            <div class="kpi-card"><div class="kpi-label">Total Accounts</div><div id="adminTotalUsers" class="kpi-value">0</div><div class="kpi-sub">Registered users</div></div>
+            <div class="kpi-card"><div class="kpi-label">Active Users</div><div id="adminActiveUsers" class="kpi-value text-emerald">0</div><div class="kpi-sub">Can sign in now</div></div>
+            <div class="kpi-card"><div class="kpi-label">Admins &amp; Super Admins</div><div id="adminPowerUsers" class="kpi-value text-indigo">0</div><div class="kpi-sub">Management privileges</div></div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <div>
-                <h3>User Accounts &amp; Role Permissions</h3>
-                <p>Manage team accounts, roles, access status, and password resets</p>
-              </div>
+              <div><h3>User Accounts &amp; Role Permissions</h3><p>Manage team accounts, roles, access status, and password resets</p></div>
               <div class="inline-controls">
-                <input id="adminUserSearch" type="search" class="mini-select" style="width:200px;" placeholder="Search name or email..." />
+                <input id="adminUserSearch" type="search" class="mini-select" style="width:190px;" placeholder="Search name or email..." />
                 <select id="adminUserRoleFilter" class="mini-select">
                   <option value="ALL">All Roles</option>
                   <option value="super_admin">Super Admin</option>
@@ -930,107 +818,66 @@
                   <option value="analyst">Analyst</option>
                   <option value="viewer">Viewer</option>
                 </select>
-                <button id="btnOpenCreateUserModal" class="btn btn-primary">+ Create User</button>
+                <button id="btnOpenCreateUserModal" class="btn btn-primary btn-sm">+ Create User</button>
               </div>
             </div>
             <div class="table-scroll">
               <table class="data-table" id="tableUsers">
-                <thead>
-                  <tr>
-                    <th>User</th><th>Role</th><th>Status</th><th class="num">Uploads</th><th>Last Login</th><th class="num">Actions</th>
-                  </tr>
-                </thead>
+                <thead><tr><th>User</th><th>Role</th><th>Status</th><th class="num">Uploads</th><th>Last Login</th><th class="num">Actions</th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
           </div>
         </section>
 
-        <!-- VIEW 9: Admin CMS (NEW — Admin/Super Admin) -->
+        <!-- VIEW 9: Admin CMS -->
         <section id="view-cms" class="view-panel">
           <form id="formCms" class="cms-grid">
             <div class="card">
               <div class="card-header">
-                <div>
-                  <h3>Branding &amp; Portal Content</h3>
-                  <p>Customize the site name, login copy, and upload instructions shown to all users</p>
-                </div>
+                <div><h3>Branding &amp; Portal Content</h3><p>Customize portal title, subtitle, login copy, and upload guidelines</p></div>
                 <span id="cmsUpdatedMeta" class="badge">Live CMS</span>
               </div>
               <div class="auth-form">
-                <div class="form-field">
-                  <label for="cmsSiteTitle">Website Title</label>
-                  <input id="cmsSiteTitle" type="text" required placeholder="DO Analytics Hub" />
-                </div>
-                <div class="form-field">
-                  <label for="cmsSiteSubtitle">Sidebar Subtitle</label>
-                  <input id="cmsSiteSubtitle" type="text" placeholder="RFL DO Intelligence" />
-                </div>
-                <div class="form-field">
-                  <label for="cmsLoginHeadline">Login Page Headline</label>
-                  <input id="cmsLoginHeadline" type="text" />
-                </div>
-                <div class="form-field">
-                  <label for="cmsLoginNotice">Login Page Footer Notice</label>
-                  <textarea id="cmsLoginNotice" rows="2"></textarea>
-                </div>
-                <div class="form-field">
-                  <label for="cmsUploadGuidelinesInput">Upload &amp; File History Guidelines</label>
-                  <textarea id="cmsUploadGuidelinesInput" rows="3"></textarea>
-                </div>
+                <div class="form-field"><label for="cmsSiteTitle">Application Title</label><input id="cmsSiteTitle" type="text" required placeholder="DPL Operations" /></div>
+                <div class="form-field"><label for="cmsSiteSubtitle">Sidebar Subtitle</label><input id="cmsSiteSubtitle" type="text" placeholder="DO & Sales BI" /></div>
+                <div class="form-field"><label for="cmsLoginHeadline">Login Page Headline</label><input id="cmsLoginHeadline" type="text" /></div>
+                <div class="form-field"><label for="cmsLoginNotice">Login Page Footer Notice</label><textarea id="cmsLoginNotice" rows="2"></textarea></div>
+                <div class="form-field"><label for="cmsUploadGuidelinesInput">Upload &amp; File History Guidelines</label><textarea id="cmsUploadGuidelinesInput" rows="3"></textarea></div>
               </div>
             </div>
 
             <div class="cms-right-col">
               <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h3>Global Announcement Banner</h3>
-                    <p>Broadcast a notice across the top of the workspace for all logged-in users</p>
-                  </div>
-                </div>
+                <div class="card-header"><div><h3>Global Announcement Banner</h3><p>Broadcast a notice across the top of the workspace for all users</p></div></div>
                 <div class="auth-form">
-                  <label class="checkbox-row">
-                    <input id="cmsAnnouncementEnabled" type="checkbox" />
-                    <span>Show site-wide announcement banner</span>
-                  </label>
+                  <label class="checkbox-row"><input id="cmsAnnouncementEnabled" type="checkbox" /><span>Show site-wide announcement banner</span></label>
                   <div class="form-field">
                     <label for="cmsAnnouncementType">Banner Style</label>
                     <select id="cmsAnnouncementType">
-                      <option value="info">Info (Blue)</option>
+                      <option value="info">Info (Indigo)</option>
                       <option value="warning">Warning (Amber)</option>
-                      <option value="success">Success (Green)</option>
+                      <option value="success">Success (Emerald)</option>
                     </select>
                   </div>
-                  <div class="form-field">
-                    <label for="cmsAnnouncementTextInput">Announcement Message</label>
-                    <textarea id="cmsAnnouncementTextInput" rows="2" placeholder="e.g., Please upload all unit DO reports before 5:00 PM daily."></textarea>
-                  </div>
+                  <div class="form-field"><label for="cmsAnnouncementTextInput">Announcement Message</label><textarea id="cmsAnnouncementTextInput" rows="2" placeholder="e.g., Please upload daily unit DO reports before 5:00 PM."></textarea></div>
                 </div>
               </div>
 
               <div class="card" style="margin-top:16px;">
-                <div class="card-header">
-                  <div>
-                    <h3>Theme &amp; Registration Controls</h3>
-                    <p>Control brand accent color and self-registration policy</p>
-                  </div>
-                </div>
+                <div class="card-header"><div><h3>Theme &amp; Registration Controls</h3><p>Control brand accent color and self-registration policy</p></div></div>
                 <div class="auth-form">
                   <div class="form-field">
                     <label for="cmsAccentTheme">Accent Color Theme</label>
                     <select id="cmsAccentTheme">
-                      <option value="blue">Royal Blue (Default)</option>
+                      <option value="indigo">DPL Indigo (Default)</option>
+                      <option value="blue">Royal Blue</option>
                       <option value="emerald">Emerald Green</option>
-                      <option value="indigo">Deep Indigo</option>
                       <option value="amber">Warm Amber</option>
                       <option value="rose">Crimson Rose</option>
                     </select>
                   </div>
-                  <label class="checkbox-row">
-                    <input id="cmsAllowRegistration" type="checkbox" checked />
-                    <span>Allow public "Create Account" self-registration</span>
-                  </label>
+                  <label class="checkbox-row"><input id="cmsAllowRegistration" type="checkbox" checked /><span>Allow public "Create Account" self-registration</span></label>
                   <div class="form-field">
                     <label for="cmsDefaultSignupRole">Default Role for New Sign-Ups</label>
                     <select id="cmsDefaultSignupRole">
@@ -1051,19 +898,10 @@
   <!-- ================= MODALS ================= -->
   <div id="modalPassword" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div class="modal-header">
-        <h3>Change Password</h3>
-        <button class="icon-btn" data-close-modal="modalPassword">&times;</button>
-      </div>
+      <div class="modal-header"><h3>Change Password</h3><button class="icon-btn" data-close-modal="modalPassword">&times;</button></div>
       <form id="formChangePassword" class="auth-form">
-        <div class="form-field">
-          <label for="curPw">Current Password</label>
-          <input id="curPw" type="password" required />
-        </div>
-        <div class="form-field">
-          <label for="newPw">New Password (min 6 characters)</label>
-          <input id="newPw" type="password" required minlength="6" />
-        </div>
+        <div class="form-field"><label for="curPw">Current Password</label><input id="curPw" type="password" required /></div>
+        <div class="form-field"><label for="newPw">New Password (min 6 characters)</label><input id="newPw" type="password" required minlength="6" /></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" data-close-modal="modalPassword">Cancel</button>
           <button type="submit" class="btn btn-primary">Update Password</button>
@@ -1074,23 +912,11 @@
 
   <div id="modalCreateUser" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div class="modal-header">
-        <h3>Create New User Account</h3>
-        <button class="icon-btn" data-close-modal="modalCreateUser">&times;</button>
-      </div>
+      <div class="modal-header"><h3>Create New User Account</h3><button class="icon-btn" data-close-modal="modalCreateUser">&times;</button></div>
       <form id="formCreateUser" class="auth-form">
-        <div class="form-field">
-          <label for="adminNewName">Full Name</label>
-          <input id="adminNewName" type="text" required placeholder="e.g. Tariqul Islam" />
-        </div>
-        <div class="form-field">
-          <label for="adminNewEmail">Email</label>
-          <input id="adminNewEmail" type="email" required placeholder="user@rflgroupbd.com" />
-        </div>
-        <div class="form-field">
-          <label for="adminNewPassword">Temporary Password</label>
-          <input id="adminNewPassword" type="password" required minlength="6" placeholder="Min 6 characters" />
-        </div>
+        <div class="form-field"><label for="adminNewName">Full Name</label><input id="adminNewName" type="text" required placeholder="e.g. Tariqul Islam" /></div>
+        <div class="form-field"><label for="adminNewEmail">Email</label><input id="adminNewEmail" type="email" required placeholder="user@rflgroupbd.com" /></div>
+        <div class="form-field"><label for="adminNewPassword">Temporary Password</label><input id="adminNewPassword" type="password" required minlength="6" placeholder="Min 6 characters" /></div>
         <div class="form-field">
           <label for="adminNewRole">Role</label>
           <select id="adminNewRole">
@@ -1110,17 +936,11 @@
 
   <div id="modalResetPw" class="modal-backdrop hidden">
     <div class="modal-card">
-      <div class="modal-header">
-        <h3>Reset User Password</h3>
-        <button class="icon-btn" data-close-modal="modalResetPw">&times;</button>
-      </div>
+      <div class="modal-header"><h3>Reset User Password</h3><button class="icon-btn" data-close-modal="modalResetPw">&times;</button></div>
       <form id="formResetPw" class="auth-form">
         <p id="resetPwTarget" class="hint-text" style="margin:0 0 8px;"></p>
         <input id="resetPwUserId" type="hidden" />
-        <div class="form-field">
-          <label for="resetPwValue">New Password (min 6 characters)</label>
-          <input id="resetPwValue" type="password" required minlength="6" />
-        </div>
+        <div class="form-field"><label for="resetPwValue">New Password (min 6 characters)</label><input id="resetPwValue" type="password" required minlength="6" /></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" data-close-modal="modalResetPw">Cancel</button>
           <button type="submit" class="btn btn-primary">Set New Password</button>
