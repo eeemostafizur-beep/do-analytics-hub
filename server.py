@@ -1647,6 +1647,26 @@ def api_download_report(report_id: int):
     )
 
 
+@app.patch("/api/reports/<int:report_id>/date")
+@require_roles("super_admin", "admin", "analyst")
+def api_update_report_date(report_id: int):
+    user = get_current_user()
+    data = request.get_json(silent=True) or {}
+    new_date = str(data.get("reportDate", "")).strip()[:40]
+    with DBConnection() as db:
+        report = db.fetchone("SELECT id, file_name, unit_name, uploaded_by FROM do_reports WHERE id = %s", (report_id,))
+        if not report:
+            return jsonify({"error": "Report not found."}), 404
+        if user["role"] not in ("super_admin", "admin") and report["uploaded_by"] != user["id"]:
+            return jsonify({"error": "Only administrators or the uploader can edit this report date."}), 403
+        db.execute("UPDATE do_reports SET report_date = %s WHERE id = %s", (new_date, report_id))
+        db.execute(
+            "UPDATE do_report_history SET report_date = %s WHERE report_id = %s AND file_name = %s",
+            (new_date, report_id, report["file_name"]),
+        )
+    return jsonify({"ok": True, "reportDate": new_date})
+
+
 @app.delete("/api/reports/<int:report_id>")
 @require_auth
 def api_delete_report(report_id: int):

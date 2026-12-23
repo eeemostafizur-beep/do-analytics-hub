@@ -509,38 +509,113 @@
           </div>
         </section>
 
-        <!-- VIEW 3: Historical Comparison -->
+        <!-- VIEW 3: Historical & Date-Wise Comparison -->
         <section id="view-history-compare" class="view-panel">
           <div class="card">
             <div class="card-header">
               <div>
-                <h3>Report-vs-Previous Variance Comparison</h3>
-                <p>Select any two retained report snapshots to analyze growth, declines, and SKU movements</p>
+                <h3>Date-Wise &amp; Historical DO Comparison</h3>
+                <p>Track chronological trends across report dates and compare any two dates or snapshots side-by-side</p>
               </div>
               <div class="inline-controls">
-                <button id="btnSwapCompare" class="btn btn-secondary btn-sm">Swap A ⇄ B</button>
-                <button id="btnExportVariance" class="btn btn-secondary btn-sm" disabled>Export Variance Excel</button>
+                <div class="segmented" id="cmpModeToggle">
+                  <button type="button" class="seg-btn active" data-cmp-mode="datewise">Date-Wise (Same Unit)</button>
+                  <button type="button" class="seg-btn" data-cmp-mode="snapshot">Any Snapshot</button>
+                </div>
+                <button id="btnCompareLatestPrev" type="button" class="btn btn-secondary btn-sm">Latest vs Prev</button>
+                <button id="btnSwapCompare" type="button" class="btn btn-secondary btn-sm">Swap A ⇄ B</button>
+                <button id="btnExportVariance" type="button" class="btn btn-secondary btn-sm" disabled>Export Variance Excel</button>
               </div>
             </div>
 
-            <div class="compare-pickers">
+            <!-- Date-Wise Pickers (Unit + Baseline Date A + Target Date B) -->
+            <div id="compareDateWisePickers" class="compare-pickers compare-pickers-datewise">
               <div class="filter-group">
-                <label for="comparePrevSelect">Previous / Baseline Report (A)</label>
+                <label for="compareUnitSelect">Unit / Channel</label>
+                <select id="compareUnitSelect"></select>
+              </div>
+              <div class="filter-group">
+                <label for="compareDateASelect">Baseline Report Date (A)</label>
+                <select id="compareDateASelect"></select>
+              </div>
+              <div class="filter-group">
+                <label for="compareDateBSelect">Target / Current Date (B)</label>
+                <select id="compareDateBSelect"></select>
+              </div>
+              <div class="filter-group" style="justify-content:flex-end;">
+                <label>&nbsp;</label>
+                <button id="btnRunCompareDateWise" type="button" class="btn btn-primary">Compare Dates</button>
+              </div>
+            </div>
+
+            <!-- Freeform Any-Snapshot Pickers -->
+            <div id="compareSnapshotPickers" class="compare-pickers hidden">
+              <div class="filter-group">
+                <label for="comparePrevSelect">Previous / Baseline Snapshot (A)</label>
                 <select id="comparePrevSelect"></select>
               </div>
               <div class="filter-group">
-                <label for="compareCurrSelect">Current / Target Report (B)</label>
+                <label for="compareCurrSelect">Current / Target Snapshot (B)</label>
                 <select id="compareCurrSelect"></select>
               </div>
               <div class="filter-group" style="justify-content:flex-end;">
                 <label>&nbsp;</label>
-                <button id="btnRunCompare" class="btn btn-primary">Run Comparison</button>
+                <button id="btnRunCompare" type="button" class="btn btn-primary">Run Comparison</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Date-Wise Timeline & Day-over-Day Scorecard -->
+          <div id="dateTimelineSection" class="hidden" style="margin-top:16px;">
+            <div class="charts-grid-2">
+              <div class="card chart-card">
+                <div class="card-header">
+                  <div>
+                    <h3>Date-Wise DO Trend</h3>
+                    <p id="dateTrendSubtitle">Chronological Gross DO, Delivery / DC &amp; Net DO across uploaded dates</p>
+                  </div>
+                  <span id="dateTrendUnitBadge" class="status-pill">ALL.Net</span>
+                </div>
+                <div class="chart-wrap"><canvas id="chartDateTrend"></canvas></div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h3>Date-Wise Scorecard &amp; Day-over-Day Δ</h3>
+                    <p id="dateTimelineMeta">Chronological comparison across every uploaded report date</p>
+                  </div>
+                  <div class="inline-controls">
+                    <select id="dateTimelineSort" class="mini-select">
+                      <option value="desc" selected>Date: Newest First</option>
+                      <option value="asc">Date: Oldest First</option>
+                    </select>
+                    <button id="btnExportDateTimeline" type="button" class="btn btn-secondary btn-sm">Export Excel</button>
+                  </div>
+                </div>
+                <div class="table-scroll" style="max-height:290px;">
+                  <table class="data-table compact" id="tableDateTimeline">
+                    <thead>
+                      <tr>
+                        <th>Report Date</th>
+                        <th>Ver</th>
+                        <th class="num">SKUs</th>
+                        <th class="num">Gross DO</th>
+                        <th class="num">DC</th>
+                        <th class="num">Net DO</th>
+                        <th class="num">Δ vs Prev</th>
+                        <th class="num">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
 
           <div id="compareEmptyHint" class="card info-callout" style="margin-top:16px;">
-            Upload at least 2 report snapshots (for example, an older date and a newer date, or two versions of a unit report) to run a variance comparison.
+            Upload reports from at least 2 different dates (for example, <strong>20-12-26</strong> and <strong>21-12-26</strong>) for the same unit to run a Date-Wise variance comparison. You can also switch to <strong>Any Snapshot</strong> mode above to compare two different units.
           </div>
 
           <div id="compareResultsWrap" class="hidden" style="margin-top:16px;">
@@ -678,6 +753,10 @@
               <h3>Upload &amp; Retain DO Excel Reports</h3>
               <p id="cmsUploadGuidelines">Upload unit DO Summary Excel reports (.xlsx, .xls, .csv). Every upload is stored permanently in PostgreSQL and versioned in History.</p>
               <div class="upload-note-row">
+                <div class="upload-date-field" title="Optional: override the report date for all files in this upload (leave blank to auto-detect from filename)">
+                  <label for="uploadReportDate">Report Date (Optional)</label>
+                  <input id="uploadReportDate" type="date" />
+                </div>
                 <input id="uploadNotesInput" type="text" placeholder="Optional upload note (e.g., Dec 20 closing, Revised after DC sync)..." />
                 <label class="btn btn-primary" for="fileInput">Select Excel Files</label>
               </div>
@@ -687,12 +766,37 @@
           <div class="card" style="margin-top: 16px;">
             <div class="card-header">
               <div><h3>Active Retained Files</h3><p id="filesLibraryMeta">0 active files retained in database</p></div>
-              <span class="badge">PostgreSQL Cloud Storage</span>
+              <div class="inline-controls">
+                <select id="filesFilterDate" class="mini-select"><option value="ALL">All Dates</option></select>
+                <select id="filesFilterUnit" class="mini-select"><option value="ALL">All Units</option></select>
+                <select id="filesSortBy" class="mini-select">
+                  <option value="report_date_desc" selected>Sort: Report Date (Newest)</option>
+                  <option value="report_date_asc">Sort: Report Date (Oldest)</option>
+                  <option value="uploaded_desc">Sort: Uploaded (Newest)</option>
+                  <option value="uploaded_asc">Sort: Uploaded (Oldest)</option>
+                  <option value="net_do_desc">Sort: Net DO (Highest)</option>
+                  <option value="unit_asc">Sort: Unit Name (A–Z)</option>
+                </select>
+                <div class="segmented" id="filesViewModeToggle">
+                  <button type="button" class="seg-btn active" data-files-view="grouped">By Date</button>
+                  <button type="button" class="seg-btn" data-files-view="flat">Flat</button>
+                </div>
+              </div>
             </div>
             <div class="table-scroll">
-              <table class="data-table" id="tableRetainedFiles">
+              <table class="data-table sortable" id="tableRetainedFiles">
                 <thead>
-                  <tr><th>Unit</th><th>Original Filename</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Net DO</th><th class="num">Size</th><th>Uploaded By</th><th>Uploaded At</th><th class="num">Actions</th></tr>
+                  <tr>
+                    <th data-fsort="report_date">Report Date</th>
+                    <th data-fsort="unit">Unit</th>
+                    <th>Original Filename</th>
+                    <th class="num" data-fsort="skus">SKUs</th>
+                    <th class="num" data-fsort="net_do">Net DO</th>
+                    <th class="num" data-fsort="size">Size</th>
+                    <th>Uploaded By</th>
+                    <th data-fsort="uploaded">Uploaded At</th>
+                    <th class="num">Actions</th>
+                  </tr>
                 </thead>
                 <tbody></tbody>
               </table>
@@ -703,6 +807,7 @@
             <div class="card-header">
               <div><h3>Upload &amp; Version History Audit Log</h3><p id="historyMeta">Complete history of every upload, replacement, restore, and removal</p></div>
               <div class="inline-controls">
+                <select id="historyFilterDate" class="mini-select"><option value="ALL">All Report Dates</option></select>
                 <select id="historyFilterUnit" class="mini-select"><option value="ALL">All Units</option></select>
                 <select id="historyFilterAction" class="mini-select">
                   <option value="ALL">All Actions</option>
@@ -711,12 +816,21 @@
                   <option value="restored">Restored</option>
                   <option value="deleted">Deleted</option>
                 </select>
+                <input id="historyDateFrom" type="date" class="mini-select" title="Filter Report Date From" />
+                <input id="historyDateTo" type="date" class="mini-select" title="Filter Report Date To" />
+                <select id="historySortBy" class="mini-select">
+                  <option value="report_date_desc" selected>Sort: Report Date (Newest)</option>
+                  <option value="report_date_asc">Sort: Report Date (Oldest)</option>
+                  <option value="uploaded_desc">Sort: Upload Time (Newest)</option>
+                  <option value="uploaded_asc">Sort: Upload Time (Oldest)</option>
+                  <option value="net_do_desc">Sort: Net DO (Highest)</option>
+                </select>
               </div>
             </div>
             <div class="table-scroll">
               <table class="data-table" id="tableFileHistory">
                 <thead>
-                  <tr><th>Ver</th><th>Action</th><th>Unit</th><th>Filename</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Net DO</th><th>Uploaded By</th><th>Timestamp &amp; Notes</th><th class="num">Actions</th></tr>
+                  <tr><th>Report Date</th><th>Ver</th><th>Action</th><th>Unit</th><th>Filename</th><th class="num">SKUs</th><th class="num">Net DO</th><th>Uploaded By</th><th>Uploaded &amp; Notes</th><th class="num">Actions</th></tr>
                 </thead>
                 <tbody></tbody>
               </table>

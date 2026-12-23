@@ -53,8 +53,15 @@
     explorerSort: { col: "NET_DO", dir: "desc" },
     explorerPage: 1,
     explorerPageSize: 50,
-    // Report-vs-Previous Comparison State
+    filesViewMode: "grouped",
+    filesSort: "report_date_desc",
+    historySort: "report_date_desc",
+    // Report-vs-Previous & Date-Wise Comparison State
     histCompare: {
+      cmpMode: "datewise",
+      selectedUnit: "",
+      timelineSort: "desc",
+      timelineRows: [],
       prevSnap: null,
       currSnap: null,
       prevRows: [],
@@ -69,6 +76,7 @@
       waterfall: null,
       ncgp: null,
       company: null,
+      dateTrend: null,
       cmpTotals: null,
       cmpBrands: null,
       insDaily: null,
@@ -174,6 +182,60 @@
       return new Date(iso).toLocaleString("en-US", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
     } catch { return iso; }
   };
+
+  // Parses report dates like "20-12-26", "20/12/2026", "2026-12-20" into a sortable chronological object
+  const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function parseReportDateInfo(reportDateStr, fallbackIso = "") {
+    const raw = String(reportDateStr || "").trim();
+    let y = 0, m = 0, d = 0, hasExplicit = false;
+
+    const isoM = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+    if (isoM) {
+      y = Number(isoM[1]); m = Number(isoM[2]); d = Number(isoM[3]);
+      hasExplicit = true;
+    } else {
+      const dmyM = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+      if (dmyM) {
+        d = Number(dmyM[1]); m = Number(dmyM[2]); y = Number(dmyM[3]);
+        if (y < 100) y += 2000;
+        hasExplicit = true;
+      }
+    }
+
+    if (hasExplicit && m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 2000 && y <= 2100) {
+      const iso = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const ts = Date.UTC(y, m - 1, d);
+      return {
+        iso,
+        display: `${String(d).padStart(2, "0")} ${MONTH_SHORT[m - 1]} ${y}`,
+        short: `${String(d).padStart(2, "0")} ${MONTH_SHORT[m - 1]}`,
+        ts,
+        hasExplicitDate: true
+      };
+    }
+
+    if (fallbackIso) {
+      const dt = new Date(fallbackIso);
+      if (!Number.isNaN(dt.getTime())) {
+        const fy = dt.getFullYear(), fm = dt.getMonth() + 1, fd = dt.getDate();
+        const iso = `${String(fy).padStart(4, "0")}-${String(fm).padStart(2, "0")}-${String(fd).padStart(2, "0")}`;
+        return {
+          iso,
+          display: `${String(fd).padStart(2, "0")} ${MONTH_SHORT[fm - 1]} ${fy}`,
+          short: `${String(fd).padStart(2, "0")} ${MONTH_SHORT[fm - 1]}`,
+          ts: Date.UTC(fy, fm - 1, fd),
+          hasExplicitDate: false
+        };
+      }
+    }
+    return { iso: "", display: raw || "Undated", short: raw || "Undated", ts: 0, hasExplicitDate: false };
+  }
+
+  function formatIsoToDmyShort(isoStr) {
+    const m = String(isoStr || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return String(isoStr || "").trim();
+    return `${m[3]}-${m[2]}-${m[1].slice(2)}`;
+  }
   const escapeHtml = (str) =>
     String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -612,6 +674,14 @@
 
   function applySmartDefaultSelection() {
     if (!state.units.length) { state.selectedUnitIds.clear(); return; }
+    // Sort units newest report date first, then consolidated aggregate first
+    state.units.sort((a, b) => {
+      const da = parseReportDateInfo(a.reportDate, a.uploadedAt).ts;
+      const db = parseReportDateInfo(b.reportDate, b.uploadedAt).ts;
+      if (db !== da) return db - da;
+      if (Boolean(b.isAggregate) !== Boolean(a.isAggregate)) return b.isAggregate ? 1 : -1;
+      return a.name.localeCompare(b.name);
+    });
     const validIds = new Set(state.units.map((u) => u.id));
     for (const id of Array.from(state.selectedUnitIds)) {
       if (!validIds.has(id)) state.selectedUnitIds.delete(id);
@@ -629,6 +699,7 @@
       state.units = data.reports || [];
       assignUnitColors();
       applySmartDefaultSelection();
+      populateFilesFilters();
       populateFilterOptions();
       renderAll();
       if (showToast) toast(`Synced ${state.units.length} retained file${state.units.length === 1 ? "" : "s"}.`);
@@ -657,6 +728,8 @@
     const files = Array.from(fileList || []);
     if (!files.length) return;
     const notes = ($("uploadNotesInput")?.value || "").trim();
+    const overrideIso = ($("uploadReportDate")?.value || "").trim();
+    const overrideDateStr = overrideIso ? formatIsoToDmyShort(overrideIso) : "";
 
     toast(`Parsing & uploading ${files.length} file${files.length > 1 ? "s" : ""}...`);
     let uploaded = 0;
@@ -669,7 +742,7 @@
         formData.append("file", file, file.name);
         formData.append("meta", JSON.stringify({
           name: parsed.name, sheetName: parsed.sheetName,
-          reportDate: parsed.reportDate, isAggregate: parsed.isAggregate
+          reportDate: overrideDateStr || parsed.reportDate, isAggregate: parsed.isAggregate
         }));
         const rowsJsonBlob = new Blob([JSON.stringify(parsed.rows)], { type: "application/json" });
         let rowsUploadBlob = rowsJsonBlob;
@@ -694,9 +767,30 @@
 
     if (uploaded > 0) {
       if ($("uploadNotesInput")) $("uploadNotesInput").value = "";
+      if ($("uploadReportDate")) $("uploadReportDate").value = "";
       state.selectedUnitIds.clear();
       await Promise.all([loadRetainedReports(false), loadReportHistory()]);
       toast(`Saved & versioned ${uploaded} Excel file${uploaded > 1 ? "s" : ""} in database.`);
+    }
+  }
+
+  async function editReportDate(reportId, currentRawDate, fileName) {
+    const info = parseReportDateInfo(currentRawDate);
+    const suggestion = info.hasExplicitDate ? info.iso : new Date().toISOString().slice(0, 10);
+    const input = prompt(`Enter Report Date for "${fileName}" (YYYY-MM-DD or DD-MM-YY):`, suggestion);
+    if (input === null) return;
+    const trimmed = input.trim();
+    const formatted = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? formatIsoToDmyShort(trimmed) : trimmed;
+    try {
+      await apiFetch(`/api/reports/${reportId}/date`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reportDate: formatted })
+      });
+      await Promise.all([loadRetainedReports(false), loadReportHistory()]);
+      toast(`Updated report date for ${fileName}.`);
+    } catch (err) {
+      toast(err.message, true);
     }
   }
 
@@ -886,11 +980,16 @@
     }
 
     if (pillsWrap) {
+      const nameCounts = new Map();
+      for (const u of state.units) nameCounts.set(u.name, (nameCounts.get(u.name) || 0) + 1);
       pillsWrap.innerHTML = state.units.map((u) => {
         const active = state.selectedUnitIds.has(u.id);
+        const dupName = (nameCounts.get(u.name) || 0) > 1;
+        const dInfo = parseReportDateInfo(u.reportDate, u.uploadedAt);
+        const pillLabel = dupName ? `${u.name} · ${dInfo.short}` : u.name;
         return `
-          <button type="button" class="unit-pill-btn ${active ? "active" : ""}" data-unit-id="${u.id}" title="${escapeHtml(u.fileName)} · Net DO: ${fmtMoneySummary(u.summary.NET_DO)}">
-            <span>${escapeHtml(u.name)}</span>
+          <button type="button" class="unit-pill-btn ${active ? "active" : ""}" data-unit-id="${u.id}" title="${escapeHtml(u.fileName)} · Date: ${escapeHtml(dInfo.display)} · Net DO: ${fmtMoneySummary(u.summary.NET_DO)}">
+            <span>${escapeHtml(pillLabel)}</span>
             <span class="unit-pill-cnt">${fmtInt(u.summary.skus)}</span>
           </button>`;
       }).join("");
@@ -1333,33 +1432,140 @@
   }
 
   /* -------------------- View 6: Retained Files & Version History -------------------- */
-  function renderFilesLibrary() {
-    const count = state.units.length;
-    const totalSize = state.units.reduce((a, u) => a + (u.fileSize || 0), 0);
-    $("filesLibraryMeta").textContent = `${count} active file${count === 1 ? "" : "s"} (${fmtBytes(totalSize)} total in database)`;
+  function populateFilesFilters() {
+    const dateSel = $("filesFilterDate");
+    const unitSel = $("filesFilterUnit");
+    if (!dateSel || !unitSel) return;
 
-    $("tableRetainedFiles").querySelector("tbody").innerHTML = count
-      ? state.units.map((u) => {
-          const canDel = isAdmin() || (state.user && u.uploadedBy === state.user.id);
-          return `
-            <tr>
-              <td><span class="unit-mini-badge"><span class="unit-dot" style="background:${u.color}"></span>${escapeHtml(u.name)}</span>${u.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}</td>
-              <td><strong>${escapeHtml(u.fileName)}</strong></td>
-              <td class="hint-text">${escapeHtml([u.sheetName, u.reportDate].filter(Boolean).join(" · ") || "—")}</td>
-              <td class="num">${fmtInt(u.summary.skus)}</td>
-              <td class="num"><span class="${u.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(u.summary.NET_DO)}</span></td>
-              <td class="num">${fmtBytes(u.fileSize)}</td>
-              <td class="hint-text">${escapeHtml(u.uploadedByEmail || "—")}</td>
-              <td class="hint-text">${escapeHtml(fmtDateTime(u.uploadedAt))}</td>
-              <td class="num">
-                <div class="inline-controls" style="justify-content:flex-end;">
-                  <a class="btn btn-secondary btn-sm" href="/api/reports/${u.id}/download">Download</a>
-                  ${canDel ? `<button class="btn btn-danger-outline btn-sm" data-delete-report="${u.id}" data-file-name="${escapeHtml(u.fileName)}">Remove</button>` : ""}
+    const dateMap = new Map();
+    const units = new Set();
+    for (const u of state.units) {
+      const d = parseReportDateInfo(u.reportDate, u.uploadedAt);
+      if (d.iso) dateMap.set(d.iso, d);
+      units.add(u.name);
+    }
+
+    const sortedDates = Array.from(dateMap.values()).sort((a, b) => b.ts - a.ts);
+    const curDate = dateSel.value || "ALL";
+    dateSel.innerHTML = `<option value="ALL">All Report Dates (${sortedDates.length})</option>` +
+      sortedDates.map((d) => `<option value="${escapeHtml(d.iso)}">${escapeHtml(d.display)}</option>`).join("");
+    dateSel.value = dateMap.has(curDate) ? curDate : "ALL";
+
+    const sortedUnits = Array.from(units).sort();
+    const curUnit = unitSel.value || "ALL";
+    unitSel.innerHTML = `<option value="ALL">All Units (${sortedUnits.length})</option>` +
+      sortedUnits.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+    unitSel.value = units.has(curUnit) ? curUnit : "ALL";
+  }
+
+  function renderFilesLibrary() {
+    const fDate = $("filesFilterDate")?.value || "ALL";
+    const fUnit = $("filesFilterUnit")?.value || "ALL";
+    const sortBy = state.filesSort || "report_date_desc";
+
+    const filtered = state.units.filter((u) => {
+      const d = parseReportDateInfo(u.reportDate, u.uploadedAt);
+      if (fDate !== "ALL" && d.iso !== fDate) return false;
+      if (fUnit !== "ALL" && u.name !== fUnit) return false;
+      return true;
+    }).map((u) => ({
+      ...u,
+      _dateInfo: parseReportDateInfo(u.reportDate, u.uploadedAt),
+      _uploadTs: new Date(u.uploadedAt || 0).getTime() || 0
+    }));
+
+    filtered.sort((a, b) => {
+      switch (sortBy) {
+        case "report_date_asc": return (a._dateInfo.ts - b._dateInfo.ts) || (b.isAggregate ? 1 : -1) || a.name.localeCompare(b.name);
+        case "uploaded_desc": return (b._uploadTs - a._uploadTs) || a.name.localeCompare(b.name);
+        case "uploaded_asc": return (a._uploadTs - b._uploadTs) || a.name.localeCompare(b.name);
+        case "net_do_desc": return (b.summary.NET_DO - a.summary.NET_DO);
+        case "net_do_asc": return (a.summary.NET_DO - b.summary.NET_DO);
+        case "skus_desc": return (b.summary.skus - a.summary.skus);
+        case "skus_asc": return (a.summary.skus - b.summary.skus);
+        case "size_desc": return ((b.fileSize || 0) - (a.fileSize || 0));
+        case "size_asc": return ((a.fileSize || 0) - (b.fileSize || 0));
+        case "unit_asc": return a.name.localeCompare(b.name) || (b._dateInfo.ts - a._dateInfo.ts);
+        case "unit_desc": return b.name.localeCompare(a.name) || (b._dateInfo.ts - a._dateInfo.ts);
+        case "report_date_desc":
+        default:
+          return (b._dateInfo.ts - a._dateInfo.ts) || (Boolean(b.isAggregate) - Boolean(a.isAggregate)) || a.name.localeCompare(b.name);
+      }
+    });
+
+    const totalSize = filtered.reduce((a, u) => a + (u.fileSize || 0), 0);
+    const uniqueDates = new Set(filtered.map((u) => u._dateInfo.iso).filter(Boolean)).size;
+    $("filesLibraryMeta").textContent = `${filtered.length} of ${state.units.length} active file${state.units.length === 1 ? "" : "s"} · ${uniqueDates} report date${uniqueDates === 1 ? "" : "s"} (${fmtBytes(totalSize)} total)`;
+
+    const renderFileRow = (u) => {
+      const canEdit = canUpload() && (isAdmin() || (state.user && u.uploadedBy === state.user.id));
+      const d = u._dateInfo;
+      return `
+        <tr>
+          <td>
+            <span class="date-pill ${d.hasExplicitDate ? "" : "fallback"}" title="${d.hasExplicitDate ? "Report Date" : "Using Upload Date (no explicit date found)"}">${escapeHtml(d.display)}</span>
+            ${u.sheetName ? `<div class="item-code">Sheet: ${escapeHtml(u.sheetName)}</div>` : ""}
+          </td>
+          <td><span class="unit-mini-badge"><span class="unit-dot" style="background:${u.color}"></span>${escapeHtml(u.name)}</span>${u.isAggregate ? '<span class="unit-tag">Consolidated</span>' : ""}</td>
+          <td><strong>${escapeHtml(u.fileName)}</strong></td>
+          <td class="num">${fmtInt(u.summary.skus)}</td>
+          <td class="num"><span class="${u.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(u.summary.NET_DO)}</span></td>
+          <td class="num">${fmtBytes(u.fileSize)}</td>
+          <td class="hint-text">${escapeHtml(u.uploadedByEmail || "—")}</td>
+          <td class="hint-text">${escapeHtml(fmtDateTime(u.uploadedAt))}</td>
+          <td class="num">
+            <div class="inline-controls" style="justify-content:flex-end;">
+              ${canEdit ? `<button type="button" class="btn btn-secondary btn-xs" data-edit-date="${u.id}" data-cur-date="${escapeHtml(u.reportDate || "")}" data-file-name="${escapeHtml(u.fileName)}" title="Edit Report Date">Date</button>` : ""}
+              <a class="btn btn-secondary btn-xs" href="/api/reports/${u.id}/download">Download</a>
+              ${canEdit ? `<button type="button" class="btn btn-danger-outline btn-xs" data-delete-report="${u.id}" data-file-name="${escapeHtml(u.fileName)}">Remove</button>` : ""}
+            </div>
+          </td>
+        </tr>`;
+    };
+
+    const tbody = $("tableRetainedFiles").querySelector("tbody");
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="9" class="hint-text">No active Excel files match the selected date/unit filters.</td></tr>`;
+      return;
+    }
+
+    if (state.filesViewMode === "grouped") {
+      // Group chronologically by parsed report date
+      const groups = new Map();
+      for (const u of filtered) {
+        const key = u._dateInfo.iso || "undated";
+        let g = groups.get(key);
+        if (!g) { g = { key, info: u._dateInfo, items: [] }; groups.set(key, g); }
+        g.items.push(u);
+      }
+      const asc = sortBy === "report_date_asc" || sortBy === "uploaded_asc";
+      const orderedGroups = Array.from(groups.values()).sort((a, b) => (a.info.ts - b.info.ts) * (asc ? 1 : -1));
+
+      let html = "";
+      for (const g of orderedGroups) {
+        const aggRep = g.items.find((x) => x.isAggregate) || g.items[0];
+        const summaryHint = aggRep
+          ? `${aggRep.name} Net DO: ${fmtMoneySummary(aggRep.summary.NET_DO)}`
+          : "";
+        html += `
+          <tr class="date-group-row">
+            <td colspan="9">
+              <div class="date-group-bar">
+                <div class="date-group-left">
+                  <span class="date-pill">${escapeHtml(g.info.display)}</span>
+                  <span>${g.items.length} file${g.items.length === 1 ? "" : "s"}</span>
+                  <span class="hint-text">${escapeHtml(summaryHint)}</span>
                 </div>
-              </td>
-            </tr>`;
-        }).join("")
-      : `<tr><td colspan="9" class="hint-text">No active Excel files uploaded yet.</td></tr>`;
+                <button type="button" class="btn btn-secondary btn-xs" data-compare-date="${escapeHtml(g.info.iso)}" data-compare-unit="${escapeHtml(aggRep ? aggRep.name : "")}">Compare Date →</button>
+              </div>
+            </td>
+          </tr>`;
+        html += g.items.map(renderFileRow).join("");
+      }
+      tbody.innerHTML = html;
+    } else {
+      tbody.innerHTML = filtered.map(renderFileRow).join("");
+    }
   }
 
   function populateHistoryFilters() {
@@ -1369,12 +1575,54 @@
     sel.innerHTML = `<option value="ALL">All Units (${units.length})</option>` +
       units.map((u) => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join("");
     sel.value = units.includes(cur) ? cur : "ALL";
+
+    const dateSel = $("historyFilterDate");
+    if (dateSel) {
+      const dateMap = new Map();
+      for (const h of state.history) {
+        const d = parseReportDateInfo(h.reportDate, h.uploadedAt);
+        if (d.iso) dateMap.set(d.iso, d);
+      }
+      const sortedDates = Array.from(dateMap.values()).sort((a, b) => b.ts - a.ts);
+      const curDate = dateSel.value || "ALL";
+      dateSel.innerHTML = `<option value="ALL">All Report Dates (${sortedDates.length})</option>` +
+        sortedDates.map((d) => `<option value="${escapeHtml(d.iso)}">${escapeHtml(d.display)}</option>`).join("");
+      dateSel.value = dateMap.has(curDate) ? curDate : "ALL";
+    }
   }
 
   function renderFileHistory() {
+    const fDate = $("historyFilterDate")?.value || "ALL";
     const fUnit = $("historyFilterUnit").value || "ALL";
     const fAction = $("historyFilterAction").value || "ALL";
-    const rows = state.history.filter((h) => (fUnit === "ALL" || h.name === fUnit) && (fAction === "ALL" || h.action === fAction));
+    const fromIso = ($("historyDateFrom")?.value || "").trim();
+    const toIso = ($("historyDateTo")?.value || "").trim();
+    const sortBy = state.historySort || "report_date_desc";
+
+    const rows = state.history.map((h) => ({
+      ...h,
+      _dateInfo: parseReportDateInfo(h.reportDate, h.uploadedAt),
+      _uploadTs: new Date(h.uploadedAt || 0).getTime() || 0
+    })).filter((h) => {
+      if (fDate !== "ALL" && h._dateInfo.iso !== fDate) return false;
+      if (fUnit !== "ALL" && h.name !== fUnit) return false;
+      if (fAction !== "ALL" && h.action !== fAction) return false;
+      if (fromIso && h._dateInfo.iso && h._dateInfo.iso < fromIso) return false;
+      if (toIso && h._dateInfo.iso && h._dateInfo.iso > toIso) return false;
+      return true;
+    });
+
+    rows.sort((a, b) => {
+      switch (sortBy) {
+        case "report_date_asc": return (a._dateInfo.ts - b._dateInfo.ts) || (a._uploadTs - b._uploadTs);
+        case "uploaded_desc": return (b._uploadTs - a._uploadTs) || (b.id - a.id);
+        case "uploaded_asc": return (a._uploadTs - b._uploadTs) || (a.id - b.id);
+        case "net_do_desc": return (b.summary.NET_DO - a.summary.NET_DO);
+        case "report_date_desc":
+        default:
+          return (b._dateInfo.ts - a._dateInfo.ts) || (b._uploadTs - a._uploadTs);
+      }
+    });
 
     $("historyMeta").textContent = `${fmtInt(rows.length)} historical audit event${rows.length === 1 ? "" : "s"}`;
 
@@ -1388,11 +1636,14 @@
     $("tableFileHistory").querySelector("tbody").innerHTML = rows.length
       ? rows.map((h) => `
           <tr>
+            <td>
+              <span class="date-pill ${h._dateInfo.hasExplicitDate ? "" : "fallback"}">${escapeHtml(h._dateInfo.display)}</span>
+              ${h.sheetName ? `<div class="item-code">Sheet: ${escapeHtml(h.sheetName)}</div>` : ""}
+            </td>
             <td><strong>v${h.versionNum}</strong></td>
             <td>${actionPill(h.action)}</td>
             <td><strong>${escapeHtml(h.name)}</strong></td>
             <td class="item-cell"><span class="item-title" title="${escapeHtml(h.fileName)}">${escapeHtml(h.fileName)}</span></td>
-            <td class="hint-text">${escapeHtml([h.sheetName, h.reportDate].filter(Boolean).join(" · ") || "—")}</td>
             <td class="num">${fmtInt(h.summary.skus)}</td>
             <td class="num"><span class="${h.summary.NET_DO >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(h.summary.NET_DO)}</span></td>
             <td class="hint-text">${escapeHtml(h.uploadedByEmail || "—")}</td>
@@ -1402,62 +1653,275 @@
             </td>
             <td class="num">
               <div class="inline-controls" style="justify-content:flex-end;">
-                ${h.hasSnapshot ? `<a class="btn btn-secondary btn-sm" href="/api/reports/history/${h.id}/download">Download</a>` : ""}
-                ${h.hasSnapshot ? `<button class="btn btn-secondary btn-sm" data-quick-compare="${h.id}">Compare</button>` : ""}
-                ${h.hasSnapshot && canUpload() ? `<button class="btn btn-secondary btn-sm" data-restore-history="${h.id}" data-restore-label="${escapeHtml(h.name + ' v' + h.versionNum)}">Restore</button>` : ""}
+                ${h.hasSnapshot ? `<a class="btn btn-secondary btn-xs" href="/api/reports/history/${h.id}/download">Download</a>` : ""}
+                ${h.hasSnapshot ? `<button type="button" class="btn btn-secondary btn-xs" data-quick-compare="${h.id}">Compare</button>` : ""}
+                ${h.hasSnapshot && canUpload() ? `<button type="button" class="btn btn-secondary btn-xs" data-restore-history="${h.id}" data-restore-label="${escapeHtml(h.name + ' v' + h.versionNum)}">Restore</button>` : ""}
               </div>
             </td>
           </tr>`).join("")
-      : `<tr><td colspan="10" class="hint-text">No upload history recorded yet.</td></tr>`;
+      : `<tr><td colspan="10" class="hint-text">No upload history matches the selected date/unit filters.</td></tr>`;
   }
 
-  /* -------------------- View 3: Compare with Previous Report -------------------- */
+  /* -------------------- View 3: Date-Wise & Historical Comparison -------------------- */
+  function getChronologicalSnapshots(unitName = null) {
+    return state.history
+      .filter((h) => h.hasSnapshot && (!unitName || h.name === unitName))
+      .map((h) => ({
+        ...h,
+        _dateInfo: parseReportDateInfo(h.reportDate, h.uploadedAt),
+        _uploadTs: new Date(h.uploadedAt || 0).getTime() || 0
+      }))
+      .sort((a, b) => (b._dateInfo.ts - a._dateInfo.ts) || (b._uploadTs - a._uploadTs) || (b.versionNum - a.versionNum));
+  }
+
+  function syncCompareModeUI() {
+    const isDateWise = state.histCompare.cmpMode !== "snapshot";
+    $("compareDateWisePickers")?.classList.toggle("hidden", !isDateWise);
+    $("compareSnapshotPickers")?.classList.toggle("hidden", isDateWise);
+    $("cmpModeToggle")?.querySelectorAll("[data-cmp-mode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.cmpMode === state.histCompare.cmpMode);
+    });
+  }
+
   function populateCompareSelectors() {
-    const snapshots = state.history.filter((h) => h.hasSnapshot);
+    const allSnaps = getChronologicalSnapshots();
+    const unitSel = $("compareUnitSelect");
+    const dateASel = $("compareDateASelect");
+    const dateBSel = $("compareDateBSelect");
     const prevSel = $("comparePrevSelect");
     const currSel = $("compareCurrSelect");
 
-    if (snapshots.length < 2) {
-      const opt = snapshots.length === 1
-        ? `<option value="${snapshots[0].id}">${escapeHtml(snapshots[0].name)} · v${snapshots[0].versionNum} · ${escapeHtml(snapshots[0].reportDate || snapshots[0].fileName)}</option>`
-        : `<option value="">No snapshots available</option>`;
-      prevSel.innerHTML = opt;
-      currSel.innerHTML = opt;
+    syncCompareModeUI();
+
+    if (!allSnaps.length) {
+      if (unitSel) unitSel.innerHTML = `<option value="">No units uploaded</option>`;
+      if (dateASel) dateASel.innerHTML = `<option value="">No dates available</option>`;
+      if (dateBSel) dateBSel.innerHTML = `<option value="">No dates available</option>`;
+      if (prevSel) prevSel.innerHTML = `<option value="">No snapshots available</option>`;
+      if (currSel) currSel.innerHTML = `<option value="">No snapshots available</option>`;
+      $("dateTimelineSection")?.classList.add("hidden");
       $("compareEmptyHint").classList.remove("hidden");
       $("compareResultsWrap").classList.add("hidden");
       return;
     }
 
-    $("compareEmptyHint").classList.add("hidden");
-    const optsHtml = snapshots.map((s) =>
-      `<option value="${s.id}">${escapeHtml(s.name)} · v${s.versionNum}${s.reportDate ? ` (${escapeHtml(s.reportDate)})` : ""} · ${escapeHtml(s.fileName)} · ${escapeHtml(fmtDateTime(s.uploadedAt))}</option>`
+    // 1. Populate Any-Snapshot selectors (sorted newest report date first)
+    const snapOptsHtml = allSnaps.map((s) =>
+      `<option value="${s.id}">${escapeHtml(s._dateInfo.display)} · ${escapeHtml(s.name)} (v${s.versionNum}) · Net DO: ${fmtMoneySummary(s.summary.NET_DO)}</option>`
     ).join("");
-
     const oldPrev = prevSel.value;
     const oldCurr = currSel.value;
-    prevSel.innerHTML = optsHtml;
-    currSel.innerHTML = optsHtml;
-
-    if (oldCurr && snapshots.some((s) => String(s.id) === oldCurr)) {
+    prevSel.innerHTML = snapOptsHtml;
+    currSel.innerHTML = snapOptsHtml;
+    if (oldCurr && allSnaps.some((s) => String(s.id) === oldCurr)) {
       currSel.value = oldCurr;
-      prevSel.value = oldPrev && snapshots.some((s) => String(s.id) === oldPrev) ? oldPrev : String(snapshots[1].id);
-    } else {
-      // Smart default: newest snapshot as Current (B), and previous version of SAME unit (if any) or second snapshot as Previous (A)
-      const newest = snapshots[0];
-      const sameUnitPrev = snapshots.slice(1).find((s) => s.name === newest.name) || snapshots[1];
+      prevSel.value = oldPrev && allSnaps.some((s) => String(s.id) === oldPrev) ? oldPrev : String((allSnaps[1] || allSnaps[0]).id);
+    } else if (allSnaps.length >= 2) {
+      const newest = allSnaps[0];
+      const sameUnitPrev = allSnaps.slice(1).find((s) => s.name === newest.name) || allSnaps[1];
       currSel.value = String(newest.id);
       prevSel.value = String(sameUnitPrev.id);
     }
+
+    // 2. Populate Unit selector for Date-Wise comparison (count distinct snapshots per unit)
+    const unitStats = new Map();
+    for (const s of allSnaps) {
+      const cur = unitStats.get(s.name) || { name: s.name, count: 0, isAgg: s.isAggregate };
+      cur.count++;
+      if (s.isAggregate) cur.isAgg = true;
+      unitStats.set(s.name, cur);
+    }
+    const unitList = Array.from(unitStats.values()).sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      if (Boolean(b.isAgg) !== Boolean(a.isAgg)) return b.isAgg ? 1 : -1;
+      return a.name.localeCompare(b.name);
+    });
+
+    if (unitSel) {
+      const prevUnit = state.histCompare.selectedUnit || unitSel.value;
+      unitSel.innerHTML = unitList.map((u) =>
+        `<option value="${escapeHtml(u.name)}">${escapeHtml(u.name)} (${u.count} date${u.count === 1 ? "" : "s"})</option>`
+      ).join("");
+      const chosen = unitList.some((u) => u.name === prevUnit)
+        ? prevUnit
+        : (unitList.find((u) => u.isAgg && u.count >= 2)?.name || unitList.find((u) => u.count >= 2)?.name || unitList.find((u) => u.isAgg)?.name || unitList[0].name);
+      unitSel.value = chosen;
+      state.histCompare.selectedUnit = chosen;
+    }
+
+    populateDateWiseUnitDates();
   }
 
-  async function runHistoricalComparison() {
-    const prevId = $("comparePrevSelect").value;
-    const currId = $("compareCurrSelect").value;
-    if (!prevId || !currId) { toast("Select two reports to compare.", true); return; }
-    if (prevId === currId) { toast("Select two different report versions to compare.", true); return; }
+  function populateDateWiseUnitDates() {
+    const unitName = state.histCompare.selectedUnit || $("compareUnitSelect")?.value || "";
+    const unitSnaps = getChronologicalSnapshots(unitName);
+    const dateASel = $("compareDateASelect");
+    const dateBSel = $("compareDateBSelect");
 
-    const btn = $("btnRunCompare");
-    btn.disabled = true; btn.textContent = "Comparing...";
+    if (dateASel && dateBSel) {
+      if (!unitSnaps.length) {
+        dateASel.innerHTML = `<option value="">No dates available</option>`;
+        dateBSel.innerHTML = `<option value="">No dates available</option>`;
+      } else {
+        const opts = unitSnaps.map((s) =>
+          `<option value="${s.id}">${escapeHtml(s._dateInfo.display)} · v${s.versionNum} · Net DO: ${fmtMoneySummary(s.summary.NET_DO)} (${escapeHtml(s.fileName)})</option>`
+        ).join("");
+        const oldA = dateASel.value;
+        const oldB = dateBSel.value;
+        dateASel.innerHTML = opts;
+        dateBSel.innerHTML = opts;
+        if (unitSnaps.length >= 2) {
+          dateBSel.value = unitSnaps.some((s) => String(s.id) === oldB) ? oldB : String(unitSnaps[0].id);
+          dateASel.value = unitSnaps.some((s) => String(s.id) === oldA) && oldA !== dateBSel.value
+            ? oldA
+            : String((unitSnaps.find((s) => String(s.id) !== dateBSel.value) || unitSnaps[1]).id);
+        } else {
+          dateASel.value = String(unitSnaps[0].id);
+          dateBSel.value = String(unitSnaps[0].id);
+        }
+      }
+    }
+
+    renderDateWiseTimeline(unitName, unitSnaps);
+
+    const hasComparablePair = state.histCompare.cmpMode === "datewise"
+      ? unitSnaps.length >= 2
+      : getChronologicalSnapshots().length >= 2;
+    if (!state.histCompare.currSnap) {
+      $("compareEmptyHint").classList.toggle("hidden", hasComparablePair);
+    }
+  }
+
+  function renderDateWiseTimeline(unitNameArg = null, unitSnapsArg = null) {
+    const unitName = unitNameArg || state.histCompare.selectedUnit || $("compareUnitSelect")?.value || "";
+    const snapsDesc = unitSnapsArg || getChronologicalSnapshots(unitName);
+    const sec = $("dateTimelineSection");
+    if (!sec) return;
+    if (!snapsDesc.length) {
+      sec.classList.add("hidden");
+      return;
+    }
+    sec.classList.remove("hidden");
+
+    // Chronological ascending order for day-over-day delta calculations & trend chart
+    const asc = snapsDesc.slice().reverse();
+    const enrichedAsc = asc.map((s, idx) => {
+      const prev = idx > 0 ? asc[idx - 1] : null;
+      const deltaNet = prev ? s.summary.NET_DO - prev.summary.NET_DO : null;
+      const deltaPct = prev ? fmtDeltaPct(s.summary.NET_DO, prev.summary.NET_DO) : "Baseline";
+      return { ...s, prevId: prev ? prev.id : null, deltaNet, deltaPct };
+    });
+    state.histCompare.timelineRows = enrichedAsc;
+
+    if ($("dateTrendUnitBadge")) $("dateTrendUnitBadge").textContent = `${unitName} · ${enrichedAsc.length} date${enrichedAsc.length === 1 ? "" : "s"}`;
+    if ($("dateTrendSubtitle")) $("dateTrendSubtitle").textContent = `Chronological Gross DO, DC & Net DO (${getScaleBadgeLabel()})`;
+    if ($("dateTimelineMeta")) $("dateTimelineMeta").textContent = `${enrichedAsc.length} report snapshot${enrichedAsc.length === 1 ? "" : "s"} for ${unitName} · Day-over-day Net DO movement`;
+
+    // Chart: Date-Wise Trend (Line if 2+ dates, Bar if 1 date so it displays clearly)
+    destroyChart("dateTrend");
+    const isSingle = enrichedAsc.length === 1;
+    state.charts.dateTrend = new Chart($("chartDateTrend"), {
+      type: isSingle ? "bar" : "line",
+      data: {
+        labels: enrichedAsc.map((s) => `${s._dateInfo.short} (v${s.versionNum})`),
+        datasets: [
+          {
+            label: "Gross DO",
+            data: enrichedAsc.map((s) => scaleVal(s.summary.TOTAL_DO)),
+            borderColor: "#2563eb", backgroundColor: isSingle ? "#2563eb" : "rgba(37,99,235,0.10)",
+            fill: false, tension: 0.25, borderWidth: 2.2, pointRadius: 4, borderRadius: 5
+          },
+          {
+            label: "Delivery / DC",
+            data: enrichedAsc.map((s) => scaleVal(s.summary.TOTAL_DC)),
+            borderColor: "#6366f1", backgroundColor: isSingle ? "#6366f1" : "rgba(99,102,241,0.10)",
+            fill: false, tension: 0.25, borderWidth: 2, pointRadius: 3.5, borderRadius: 5
+          },
+          {
+            label: "Net DO",
+            data: enrichedAsc.map((s) => scaleVal(s.summary.NET_DO)),
+            borderColor: "#059669", backgroundColor: isSingle ? "#059669" : "rgba(5,150,105,0.14)",
+            fill: !isSingle, tension: 0.25, borderWidth: 2.6, pointRadius: 4.5, borderRadius: 5
+          }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { position: "bottom", labels: { boxWidth: 11 } },
+          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${fmtChartTooltip(ctx.parsed.y)}` } }
+        },
+        scales: {
+          y: { ticks: { callback: (v) => fmtChartAxis(v) }, grid: { color: "#f1f5f9" } },
+          x: { grid: { display: false } }
+        }
+      }
+    });
+
+    // Scorecard Table (respecting Newest/Oldest sort)
+    const displayRows = state.histCompare.timelineSort === "asc" ? enrichedAsc : enrichedAsc.slice().reverse();
+    $("tableDateTimeline").querySelector("tbody").innerHTML = displayRows.map((s) => {
+      const deltaCell = s.deltaNet === null
+        ? `<span class="pill-muted">Baseline</span>`
+        : `<span class="${s.deltaNet >= 0 ? "pill-pos" : "pill-neg"}">${fmtMoneySummary(s.deltaNet, true)} (${escapeHtml(s.deltaPct)})</span>`;
+      const actionCell = s.prevId
+        ? `<button type="button" class="btn btn-secondary btn-xs" data-timeline-compare-prev="${s.prevId}" data-timeline-compare-curr="${s.id}">Compare</button>`
+        : `<span class="hint-text">—</span>`;
+      return `
+        <tr>
+          <td><span class="date-pill ${s._dateInfo.hasExplicitDate ? "" : "fallback"}">${escapeHtml(s._dateInfo.display)}</span></td>
+          <td><strong>v${s.versionNum}</strong></td>
+          <td class="num">${fmtInt(s.summary.skus)}</td>
+          <td class="num">${fmtMoneySummary(s.summary.TOTAL_DO)}</td>
+          <td class="num">${fmtMoneySummary(s.summary.TOTAL_DC)}</td>
+          <td class="num"><strong>${fmtMoneySummary(s.summary.NET_DO)}</strong></td>
+          <td class="num">${deltaCell}</td>
+          <td class="num">${actionCell}</td>
+        </tr>`;
+    }).join("");
+  }
+
+  function exportDateTimelineExcel() {
+    const rows = state.histCompare.timelineRows || [];
+    if (!rows.length || typeof XLSX === "undefined") { toast("No date-wise timeline data to export.", true); return; }
+    const f = getScaleFactor();
+    const tag = f === 1000 ? "Real" : "Div1000";
+    const data = rows.map((s) => ({
+      REPORT_DATE: s._dateInfo.display,
+      UNIT: s.name,
+      VERSION: `v${s.versionNum}`,
+      FILE_NAME: s.fileName,
+      SKUS: s.summary.skus,
+      GROSS_DO: s.summary.TOTAL_DO * f,
+      SALES_RETURN: s.summary.TOTAL_SR * f,
+      DELIVERY_DC: s.summary.TOTAL_DC * f,
+      NET_DO: s.summary.NET_DO * f,
+      NET_QTY: s.summary.NET_QTY * f,
+      DELTA_NET_DO_VS_PREV: s.deltaNet === null ? "" : s.deltaNet * f,
+      DELTA_PCT: s.deltaPct,
+      SCALE: getScaleBadgeLabel()
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "DateWise_DO_Summary");
+    XLSX.writeFile(wb, `DO_DateWise_${state.histCompare.selectedUnit || "Unit"}_${tag}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    trackEvent("export", "history-compare", { format: "xlsx", type: "datewise_timeline", rows: data.length });
+    toast(`Exported ${fmtInt(data.length)} date-wise rows to Excel.`);
+  }
+
+  async function runHistoricalComparison(explicitPrevId = null, explicitCurrId = null) {
+    const isDateWise = state.histCompare.cmpMode !== "snapshot";
+    const prevId = explicitPrevId || (isDateWise ? $("compareDateASelect")?.value : $("comparePrevSelect")?.value);
+    const currId = explicitCurrId || (isDateWise ? $("compareDateBSelect")?.value : $("compareCurrSelect")?.value);
+    if (!prevId || !currId) { toast("Select two reports to compare.", true); return; }
+    if (String(prevId) === String(currId)) {
+      toast("Select two different report dates/versions to compare.", true);
+      return;
+    }
+
+    const btn = isDateWise ? $("btnRunCompareDateWise") : $("btnRunCompare");
+    const origLabel = btn ? btn.textContent : "Compare";
+    if (btn) { btn.disabled = true; btn.textContent = "Comparing..."; }
     try {
       const [prevData, currData] = await Promise.all([
         apiFetch(`/api/reports/history/${prevId}/rows`),
@@ -1473,14 +1937,15 @@
       $("btnExportVariance").disabled = false;
 
       trackEvent("compare", "history-compare", {
-        prev: `${prevData.snapshot.name} v${prevData.snapshot.versionNum}`,
-        curr: `${currData.snapshot.name} v${currData.snapshot.versionNum}`
+        mode: state.histCompare.cmpMode,
+        prev: `${prevData.snapshot.name} ${prevData.snapshot.reportDate || "v" + prevData.snapshot.versionNum}`,
+        curr: `${currData.snapshot.name} ${currData.snapshot.reportDate || "v" + currData.snapshot.versionNum}`
       });
       renderHistoricalComparison();
     } catch (err) {
       toast(err.message, true);
     } finally {
-      btn.disabled = false; btn.textContent = "Run Comparison";
+      if (btn) { btn.disabled = false; btn.textContent = origLabel; }
     }
   }
 
@@ -1970,6 +2435,7 @@
       syncScaleButtons();
       renderAll();
       renderFileHistory();
+      renderDateWiseTimeline();
       if (state.histCompare.currSnap) renderHistoricalComparison();
     });
     $("btnExportXlsx").addEventListener("click", () => exportFiltered("xlsx"));
@@ -2106,38 +2572,172 @@
     $("btnPrevPage").addEventListener("click", () => { state.explorerPage--; renderExplorerTab(getActiveFilteredRows()); });
     $("btnNextPage").addEventListener("click", () => { state.explorerPage++; renderExplorerTab(getActiveFilteredRows()); });
 
-    // Retained Files & History Events
+    // Retained Files Date-Wise Sorting, Filtering & Actions
+    if ($("filesFilterDate")) $("filesFilterDate").addEventListener("change", renderFilesLibrary);
+    if ($("filesFilterUnit")) $("filesFilterUnit").addEventListener("change", renderFilesLibrary);
+    if ($("filesSortBy")) {
+      $("filesSortBy").addEventListener("change", (e) => {
+        state.filesSort = e.target.value;
+        renderFilesLibrary();
+      });
+    }
+    if ($("filesViewModeToggle")) {
+      $("filesViewModeToggle").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-files-view]");
+        if (!btn) return;
+        state.filesViewMode = btn.dataset.filesView;
+        $("filesViewModeToggle").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderFilesLibrary();
+      });
+    }
+    $("tableRetainedFiles").querySelector("thead").addEventListener("click", (e) => {
+      const th = e.target.closest("th[data-fsort]");
+      if (!th) return;
+      const col = th.dataset.fsort;
+      const cur = state.filesSort;
+      const ascKey = `${col}_asc`;
+      const descKey = `${col}_desc`;
+      state.filesSort = cur === descKey ? ascKey : descKey;
+      if ($("filesSortBy") && Array.from($("filesSortBy").options).some((o) => o.value === state.filesSort)) {
+        $("filesSortBy").value = state.filesSort;
+      }
+      renderFilesLibrary();
+    });
     $("tableRetainedFiles").addEventListener("click", (e) => {
+      const editBtn = e.target.closest("[data-edit-date]");
+      if (editBtn) {
+        editReportDate(Number(editBtn.dataset.editDate), editBtn.dataset.curDate, editBtn.dataset.fileName);
+        return;
+      }
+      const cmpDateBtn = e.target.closest("[data-compare-date]");
+      if (cmpDateBtn) {
+        const targetUnit = cmpDateBtn.dataset.compareUnit;
+        const targetIso = cmpDateBtn.dataset.compareDate;
+        state.histCompare.cmpMode = "datewise";
+        if (targetUnit) state.histCompare.selectedUnit = targetUnit;
+        switchView("history-compare");
+        populateCompareSelectors();
+        const unitSnaps = getChronologicalSnapshots(state.histCompare.selectedUnit);
+        const targetSnap = unitSnaps.find((s) => s._dateInfo.iso === targetIso) || unitSnaps[0];
+        const prevSnap = unitSnaps.find((s) => targetSnap && s.id !== targetSnap.id);
+        if (targetSnap && prevSnap) {
+          $("compareDateBSelect").value = String(targetSnap.id);
+          $("compareDateASelect").value = String(prevSnap.id);
+          runHistoricalComparison(prevSnap.id, targetSnap.id);
+        } else {
+          toast("Upload a second date for this unit to compare date-wise, or switch to Any Snapshot mode.");
+        }
+        return;
+      }
       const btn = e.target.closest("[data-delete-report]");
       if (btn) deleteRetainedReport(Number(btn.dataset.deleteReport), btn.dataset.fileName);
     });
+
+    // History Audit Log Date-Wise Sorting & Filtering
+    if ($("historyFilterDate")) $("historyFilterDate").addEventListener("change", renderFileHistory);
     $("historyFilterUnit").addEventListener("change", renderFileHistory);
     $("historyFilterAction").addEventListener("change", renderFileHistory);
+    if ($("historyDateFrom")) $("historyDateFrom").addEventListener("change", renderFileHistory);
+    if ($("historyDateTo")) $("historyDateTo").addEventListener("change", renderFileHistory);
+    if ($("historySortBy")) {
+      $("historySortBy").addEventListener("change", (e) => {
+        state.historySort = e.target.value;
+        renderFileHistory();
+      });
+    }
     $("tableFileHistory").addEventListener("click", (e) => {
       const resBtn = e.target.closest("[data-restore-history]");
       if (resBtn) { restoreHistorySnapshot(Number(resBtn.dataset.restoreHistory), resBtn.dataset.restoreLabel); return; }
       const cmpBtn = e.target.closest("[data-quick-compare]");
       if (cmpBtn) {
         const clickedId = cmpBtn.dataset.quickCompare;
-        const snapshots = state.history.filter((h) => h.hasSnapshot);
+        const snapshots = getChronologicalSnapshots();
         const clickedSnap = snapshots.find((s) => String(s.id) === clickedId);
-        const other = snapshots.find((s) => String(s.id) !== clickedId && s.name === clickedSnap?.name) || snapshots.find((s) => String(s.id) !== clickedId);
+        const sameUnitOther = snapshots.find((s) => String(s.id) !== clickedId && s.name === clickedSnap?.name);
+        const other = sameUnitOther || snapshots.find((s) => String(s.id) !== clickedId);
         if (!other) { toast("Upload at least 2 report snapshots to compare.", true); return; }
+        state.histCompare.cmpMode = sameUnitOther ? "datewise" : "snapshot";
+        if (clickedSnap) state.histCompare.selectedUnit = clickedSnap.name;
         switchView("history-compare");
-        $("compareCurrSelect").value = clickedId;
-        $("comparePrevSelect").value = String(other.id);
-        runHistoricalComparison();
+        populateCompareSelectors();
+        if (sameUnitOther) {
+          $("compareDateBSelect").value = clickedId;
+          $("compareDateASelect").value = String(sameUnitOther.id);
+        } else {
+          $("compareCurrSelect").value = clickedId;
+          $("comparePrevSelect").value = String(other.id);
+        }
+        runHistoricalComparison(other.id, clickedId);
       }
     });
 
-    // Compare with Previous Events
-    $("btnRunCompare").addEventListener("click", runHistoricalComparison);
+    // Date-Wise & Historical Comparison Events
+    if ($("cmpModeToggle")) {
+      $("cmpModeToggle").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-cmp-mode]");
+        if (!btn) return;
+        state.histCompare.cmpMode = btn.dataset.cmpMode;
+        populateCompareSelectors();
+      });
+    }
+    if ($("compareUnitSelect")) {
+      $("compareUnitSelect").addEventListener("change", (e) => {
+        state.histCompare.selectedUnit = e.target.value;
+        populateDateWiseUnitDates();
+      });
+    }
+    if ($("btnRunCompareDateWise")) $("btnRunCompareDateWise").addEventListener("click", () => runHistoricalComparison());
+    $("btnRunCompare").addEventListener("click", () => runHistoricalComparison());
+    if ($("btnCompareLatestPrev")) {
+      $("btnCompareLatestPrev").addEventListener("click", () => {
+        const unitSnaps = getChronologicalSnapshots(state.histCompare.selectedUnit);
+        const pool = state.histCompare.cmpMode === "datewise" ? unitSnaps : getChronologicalSnapshots();
+        if (pool.length < 2) {
+          toast("Upload at least 2 dates for this unit to run Latest vs Previous comparison.", true);
+          return;
+        }
+        if (state.histCompare.cmpMode === "datewise") {
+          $("compareDateBSelect").value = String(pool[0].id);
+          $("compareDateASelect").value = String(pool[1].id);
+        } else {
+          $("compareCurrSelect").value = String(pool[0].id);
+          $("comparePrevSelect").value = String(pool[1].id);
+        }
+        runHistoricalComparison(pool[1].id, pool[0].id);
+      });
+    }
     $("btnSwapCompare").addEventListener("click", () => {
-      const a = $("comparePrevSelect").value;
-      $("comparePrevSelect").value = $("compareCurrSelect").value;
-      $("compareCurrSelect").value = a;
+      if (state.histCompare.cmpMode === "datewise") {
+        const a = $("compareDateASelect").value;
+        $("compareDateASelect").value = $("compareDateBSelect").value;
+        $("compareDateBSelect").value = a;
+      } else {
+        const a = $("comparePrevSelect").value;
+        $("comparePrevSelect").value = $("compareCurrSelect").value;
+        $("compareCurrSelect").value = a;
+      }
       if (state.histCompare.currSnap) runHistoricalComparison();
     });
+    if ($("dateTimelineSort")) {
+      $("dateTimelineSort").addEventListener("change", (e) => {
+        state.histCompare.timelineSort = e.target.value;
+        renderDateWiseTimeline();
+      });
+    }
+    if ($("btnExportDateTimeline")) $("btnExportDateTimeline").addEventListener("click", exportDateTimelineExcel);
+    if ($("tableDateTimeline")) {
+      $("tableDateTimeline").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-timeline-compare-prev]");
+        if (!btn) return;
+        const prevId = btn.dataset.timelineComparePrev;
+        const currId = btn.dataset.timelineCompareCurr;
+        state.histCompare.cmpMode = "datewise";
+        syncCompareModeUI();
+        if ($("compareDateASelect")) $("compareDateASelect").value = prevId;
+        if ($("compareDateBSelect")) $("compareDateBSelect").value = currId;
+        runHistoricalComparison(prevId, currId);
+      });
+    }
     $("btnExportVariance").addEventListener("click", exportVarianceExcel);
     $("cmpBreakdownToggle").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-mode]"); if (!btn) return;
