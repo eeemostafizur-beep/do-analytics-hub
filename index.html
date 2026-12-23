@@ -832,6 +832,112 @@
 
         <!-- VIEW 9: Admin CMS -->
         <section id="view-cms" class="view-panel">
+          <!-- Neon Database Storage & Capacity Monitor -->
+          <div class="card neon-monitor-card" style="margin-bottom:16px;">
+            <div class="card-header">
+              <div>
+                <h3>Neon Database Storage &amp; Capacity Monitor</h3>
+                <p id="neonMonitorSubtitle">Live PostgreSQL storage usage, Neon plan quotas, compute, egress &amp; Excel archive footprint</p>
+              </div>
+              <div class="inline-controls">
+                <span id="neonPlanBadge" class="status-pill">Neon Free Plan</span>
+                <span id="neonSourceBadge" class="badge">Checking...</span>
+                <button id="btnRefreshNeonUsage" type="button" class="btn btn-secondary btn-sm">Refresh Usage</button>
+              </div>
+            </div>
+
+            <div class="neon-quota-grid">
+              <div class="quota-card">
+                <div class="quota-top">
+                  <span class="quota-label">Database Storage</span>
+                  <span id="neonStoragePct" class="quota-pct">—%</span>
+                </div>
+                <div id="neonStorageVal" class="quota-value">—</div>
+                <div class="quota-track"><div id="neonStorageBar" class="quota-fill" style="width:0%"></div></div>
+                <div id="neonStorageSub" class="quota-sub">Loading storage metrics...</div>
+              </div>
+
+              <div class="quota-card">
+                <div class="quota-top">
+                  <span class="quota-label">Monthly Compute (CU-hrs)</span>
+                  <span id="neonComputePct" class="quota-pct">—</span>
+                </div>
+                <div id="neonComputeVal" class="quota-value">—</div>
+                <div class="quota-track"><div id="neonComputeBar" class="quota-fill" style="width:0%"></div></div>
+                <div id="neonComputeSub" class="quota-sub">Autoscaling 0.25 – 2 CU · 100 CU-hrs/mo</div>
+              </div>
+
+              <div class="quota-card">
+                <div class="quota-top">
+                  <span class="quota-label">Public Network Egress</span>
+                  <span id="neonEgressPct" class="quota-pct">—</span>
+                </div>
+                <div id="neonEgressVal" class="quota-value">—</div>
+                <div class="quota-track"><div id="neonEgressBar" class="quota-fill" style="width:0%"></div></div>
+                <div id="neonEgressSub" class="quota-sub">5.00 GB monthly Free Plan allowance</div>
+              </div>
+
+              <div class="quota-card">
+                <div class="quota-top">
+                  <span class="quota-label">Branches &amp; Restore</span>
+                  <span id="neonBranchesPct" class="quota-pct">—</span>
+                </div>
+                <div id="neonBranchesVal" class="quota-value">—</div>
+                <div class="quota-track"><div id="neonBranchesBar" class="quota-fill" style="width:0%"></div></div>
+                <div id="neonBranchesSub" class="quota-sub">6-hour instant restore window</div>
+              </div>
+
+              <div class="quota-card">
+                <div class="quota-top">
+                  <span class="quota-label">Connections &amp; Cache</span>
+                  <span id="neonConnPct" class="quota-pct">—%</span>
+                </div>
+                <div id="neonConnVal" class="quota-value">—</div>
+                <div class="quota-track"><div id="neonConnBar" class="quota-fill" style="width:0%"></div></div>
+                <div id="neonConnSub" class="quota-sub">Buffer cache hit ratio &amp; active sessions</div>
+              </div>
+
+              <div class="quota-card">
+                <div class="quota-top">
+                  <span class="quota-label">Retained Excel Archive</span>
+                  <span id="neonArchivePct" class="quota-pct">—%</span>
+                </div>
+                <div id="neonArchiveVal" class="quota-value">—</div>
+                <div class="quota-track"><div id="neonArchiveBar" class="quota-fill" style="width:0%"></div></div>
+                <div id="neonArchiveSub" class="quota-sub">Active files + historical snapshots</div>
+              </div>
+            </div>
+
+            <div class="neon-detail-grid">
+              <div>
+                <div class="section-label" style="margin-bottom:8px;">PostgreSQL Table Storage Breakdown</div>
+                <div class="table-scroll">
+                  <table class="data-table compact" id="tableNeonTables">
+                    <thead>
+                      <tr>
+                        <th>Table</th>
+                        <th class="num">Rows</th>
+                        <th class="num">Data</th>
+                        <th class="num">Indexes</th>
+                        <th class="num">Total</th>
+                        <th class="num">Share</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr><td colspan="6" class="hint-text">Loading database tables...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div>
+                <div class="section-label" style="margin-bottom:8px;">Neon Project Capacity &amp; Specs</div>
+                <div id="neonSpecsList" class="neon-specs-list"></div>
+                <div id="neonApiHint" class="info-callout hidden" style="margin-top:10px;"></div>
+              </div>
+            </div>
+          </div>
+
           <form id="formCms" class="cms-grid">
             <div class="card">
               <div class="card-header">

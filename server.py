@@ -3,8 +3,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
@@ -762,6 +765,380 @@ def api_admin_update_cms():
         cms = get_cms_dict(db)
     log_visitor_event("cms_update", "admin_cms", {"keys": list(updates.keys())}, user=user)
     return jsonify({"cms": cms, "ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Neon Database Storage, Capacity & Live Usage API (Admin CMS)
+# ---------------------------------------------------------------------------
+NEON_API_KEY = os.environ.get("NEON_API_KEY", "").strip()
+NEON_PROJECT_ID = os.environ.get("NEON_PROJECT_ID", "").strip()
+
+NEON_PLAN_LABELS = {
+    "free_v3": "Neon Free Plan",
+    "free_v2": "Neon Free Plan",
+    "free": "Neon Free Plan",
+    "launch": "Neon Launch Plan",
+    "scale": "Neon Scale Plan",
+    "business": "Neon Business Plan",
+    "enterprise": "Neon Enterprise Plan",
+}
+
+NEON_REGION_LABELS = {
+    "ap-southeast-1": "aws-ap-southeast-1 (Singapore)",
+    "ap-southeast-2": "aws-ap-southeast-2 (Sydney)",
+    "us-east-1": "aws-us-east-1 (N. Virginia)",
+    "us-east-2": "aws-us-east-2 (Ohio)",
+    "us-west-2": "aws-us-west-2 (Oregon)",
+    "eu-central-1": "aws-eu-central-1 (Frankfurt)",
+    "eu-west-2": "aws-eu-west-2 (London)",
+    "sa-east-1": "aws-sa-east-1 (Sao Paulo)",
+}
+
+TABLE_FRIENDLY_LABELS = {
+    "do_reports": "Active DO Reports & Excel Files",
+    "do_report_history": "Version History & Snapshots",
+    "visitor_events": "Visitor Analytics Events",
+    "users": "User Accounts",
+    "sessions": "Active Login Sessions",
+    "cms_settings": "CMS Configuration",
+}
+
+
+def _detect_region_from_db_url(url: str) -> str:
+    m = re.search(r"\.([a-z]{2}-[a-z]+-\d)\.aws\.neon\.tech", url or "")
+    if m:
+        code = m.group(1)
+        return NEON_REGION_LABELS.get(code, f"aws-{code}")
+    return "Local SQLite" if not USE_POSTGRES else "PostgreSQL Cloud"
+
+
+def _next_month_start_iso() -> str:
+    now = utc_now()
+    if now.month == 12:
+        nxt = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        nxt = datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc)
+    return nxt.isoformat()
+
+
+def _neon_api_get(path: str, api_key: str) -> dict:
+    req = urllib.request.Request(
+        f"https://console.neon.tech/api/v2{path}",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "User-Agent": "DPL-DO-Analytics/1.0",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@app.get("/api/admin/neon-usage")
+@require_roles("super_admin", "admin")
+def api_admin_neon_usage():
+    db_kind = "neon" if "neon.tech" in DATABASE_URL else ("postgres" if USE_POSTGRES else "sqlite")
+
+    # Verified Neon Free Plan (free_v3) baseline capacities
+    plan = {
+        "name": "Neon Free Plan" if db_kind == "neon" else ("PostgreSQL" if USE_POSTGRES else "Local SQLite"),
+        "subscriptionType": "free_v3" if db_kind == "neon" else db_kind,
+        "projectName": "Neon PostgreSQL" if db_kind == "neon" else "Local Database",
+        "region": _detect_region_from_db_url(DATABASE_URL),
+        "pgVersion": "",
+        "autoscalingMinCu": 0.25,
+        "autoscalingMaxCu": 2.0,
+        "scaleToZeroMinutes": 5,
+        "historyRetentionHours": 6.0,
+        "quotaResetAt": _next_month_start_iso(),
+        "consumptionPeriodStart": None,
+        "limits": {
+            "storageBytes": 1024 * 1024 * 1024,          # 1 GB per project (Free Plan)
+            "computeCuHours": 100.0,                      # 100 CU-hours / month
+            "networkTransferBytes": 5 * 1024 * 1024 * 1024,  # 5 GB / month egress
+            "branches": 10,                               # 10 branches / project
+            "maxConnections": 100,                        # Overridden live from Postgres
+            "projectsPerAccount": 100,
+        },
+    }
+
+    db_size_bytes = 0
+    active_connections = 0
+    max_connections = 100
+    cache_hit_ratio = 0.0
+    xact_commit = 0
+    tables_out = []
+    excel_archive = {
+        "activeReportsCount": 0,
+        "activeExcelBytes": 0,
+        "activeRowsGzipBytes": 0,
+        "activeSkusTotal": 0,
+        "historyEntriesCount": 0,
+        "historySnapshotsCount": 0,
+        "historyExcelBytes": 0,
+        "historyRowsGzipBytes": 0,
+        "totalArchiveBytes": 0,
+        "estimatedRemainingUploads": 0,
+    }
+
+    with DBConnection() as db:
+        if db.is_pg:
+            meta_row = db.fetchone("""
+                SELECT
+                    current_database() AS db_name,
+                    pg_database_size(current_database()) AS db_size_bytes,
+                    current_setting('max_connections')::int AS max_connections,
+                    (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()) AS active_connections,
+                    current_setting('server_version') AS pg_version,
+                    (SELECT COALESCE(blks_hit, 0) FROM pg_stat_database WHERE datname = current_database()) AS blks_hit,
+                    (SELECT COALESCE(blks_read, 0) FROM pg_stat_database WHERE datname = current_database()) AS blks_read,
+                    (SELECT COALESCE(xact_commit, 0) FROM pg_stat_database WHERE datname = current_database()) AS xact_commit
+            """)
+            if meta_row:
+                db_size_bytes = int(meta_row["db_size_bytes"] or 0)
+                max_connections = int(meta_row["max_connections"] or 100)
+                active_connections = int(meta_row["active_connections"] or 0)
+                plan["pgVersion"] = str(meta_row["pg_version"] or "").split(" ")[0]
+                plan["limits"]["maxConnections"] = max_connections
+                hits = int(meta_row["blks_hit"] or 0)
+                reads = int(meta_row["blks_read"] or 0)
+                cache_hit_ratio = round((hits / (hits + reads)) * 100.0, 2) if (hits + reads) > 0 else 100.0
+                xact_commit = int(meta_row["xact_commit"] or 0)
+
+            tbl_rows = db.fetchall("""
+                SELECT
+                    c.relname AS table_name,
+                    pg_table_size(c.oid) AS table_bytes,
+                    pg_indexes_size(c.oid) AS index_bytes,
+                    pg_total_relation_size(c.oid) AS total_bytes
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind = 'r' AND n.nspname = 'public'
+                ORDER BY pg_total_relation_size(c.oid) DESC
+            """)
+            # Exact row counts across our 6 known application tables
+            exact_counts = {}
+            for tname in TABLE_FRIENDLY_LABELS:
+                cnt_row = db.fetchone(f"SELECT COUNT(*) AS cnt FROM {tname}")
+                exact_counts[tname] = int(cnt_row["cnt"] or 0) if cnt_row else 0
+
+            for tr in tbl_rows:
+                tname = tr["table_name"]
+                tot_b = int(tr["total_bytes"] or 0)
+                tables_out.append({
+                    "name": tname,
+                    "label": TABLE_FRIENDLY_LABELS.get(tname, tname),
+                    "rowCount": exact_counts.get(tname, 0),
+                    "tableBytes": int(tr["table_bytes"] or 0),
+                    "indexBytes": int(tr["index_bytes"] or 0),
+                    "totalBytes": tot_b,
+                    "pctOfDb": round((tot_b / db_size_bytes) * 100.0, 2) if db_size_bytes > 0 else 0.0,
+                })
+
+            rep_agg = db.fetchone("""
+                SELECT
+                    COUNT(*) AS cnt,
+                    COALESCE(SUM(OCTET_LENGTH(file_bytes)), 0) AS excel_bytes,
+                    COALESCE(SUM(OCTET_LENGTH(rows_gzip)), 0) AS rows_bytes,
+                    COALESCE(SUM(sku_count), 0) AS skus
+                FROM do_reports
+            """)
+            hist_agg = db.fetchone("""
+                SELECT
+                    COUNT(*) AS cnt,
+                    COUNT(file_bytes) AS snap_cnt,
+                    COALESCE(SUM(OCTET_LENGTH(file_bytes)), 0) AS excel_bytes,
+                    COALESCE(SUM(OCTET_LENGTH(rows_gzip)), 0) AS rows_bytes
+                FROM do_report_history
+            """)
+        else:
+            db_path = Path(os.environ.get("SQLITE_PATH", str(BASE_DIR / "local_do_hub.db")))
+            db_size_bytes = db_path.stat().st_size if db_path.is_file() else 0
+            plan["pgVersion"] = f"SQLite {sqlite3.sqlite_version}"
+            active_connections = 1
+            max_connections = 1
+            plan["limits"]["maxConnections"] = 1
+            cache_hit_ratio = 100.0
+            for tname, label in TABLE_FRIENDLY_LABELS.items():
+                cnt_row = db.fetchone(f"SELECT COUNT(*) AS cnt FROM {tname}")
+                tables_out.append({
+                    "name": tname,
+                    "label": label,
+                    "rowCount": int(cnt_row["cnt"] or 0) if cnt_row else 0,
+                    "tableBytes": 0,
+                    "indexBytes": 0,
+                    "totalBytes": 0,
+                    "pctOfDb": 0.0,
+                })
+            rep_agg = db.fetchone("""
+                SELECT
+                    COUNT(*) AS cnt,
+                    COALESCE(SUM(LENGTH(file_bytes)), 0) AS excel_bytes,
+                    COALESCE(SUM(LENGTH(rows_gzip)), 0) AS rows_bytes,
+                    COALESCE(SUM(sku_count), 0) AS skus
+                FROM do_reports
+            """)
+            hist_agg = db.fetchone("""
+                SELECT
+                    COUNT(*) AS cnt,
+                    COUNT(file_bytes) AS snap_cnt,
+                    COALESCE(SUM(LENGTH(file_bytes)), 0) AS excel_bytes,
+                    COALESCE(SUM(LENGTH(rows_gzip)), 0) AS rows_bytes
+                FROM do_report_history
+            """)
+
+        if rep_agg:
+            excel_archive["activeReportsCount"] = int(rep_agg["cnt"] or 0)
+            excel_archive["activeExcelBytes"] = int(rep_agg["excel_bytes"] or 0)
+            excel_archive["activeRowsGzipBytes"] = int(rep_agg["rows_bytes"] or 0)
+            excel_archive["activeSkusTotal"] = int(rep_agg["skus"] or 0)
+        if hist_agg:
+            excel_archive["historyEntriesCount"] = int(hist_agg["cnt"] or 0)
+            excel_archive["historySnapshotsCount"] = int(hist_agg["snap_cnt"] or 0)
+            excel_archive["historyExcelBytes"] = int(hist_agg["excel_bytes"] or 0)
+            excel_archive["historyRowsGzipBytes"] = int(hist_agg["rows_bytes"] or 0)
+        excel_archive["totalArchiveBytes"] = (
+            excel_archive["activeExcelBytes"]
+            + excel_archive["activeRowsGzipBytes"]
+            + excel_archive["historyExcelBytes"]
+            + excel_archive["historyRowsGzipBytes"]
+        )
+
+    # Optional live Neon Platform API enrichment (compute CU-hrs, egress, branches, logical size)
+    neon_api_key = os.environ.get("NEON_API_KEY", "").strip()
+    neon_project_id = os.environ.get("NEON_PROJECT_ID", "").strip()
+    neon_api_connected = False
+    neon_api_error = None
+    logical_size_bytes = None
+    compute_cu_hours = None
+    active_time_seconds = None
+    network_transfer_bytes = None
+    written_data_bytes = None
+    branches_count = None
+    branches_list = []
+    compute_last_active_at = None
+
+    if neon_api_key:
+        try:
+            proj_id = neon_project_id
+            if not proj_id:
+                projs = _neon_api_get("/projects?limit=1", neon_api_key).get("projects") or []
+                if projs:
+                    proj_id = projs[0].get("id", "")
+            if proj_id:
+                proj_resp = _neon_api_get(f"/projects/{proj_id}", neon_api_key)
+                proj = proj_resp.get("project") or proj_resp
+                br_resp = _neon_api_get(f"/projects/{proj_id}/branches", neon_api_key)
+                raw_branches = br_resp.get("branches") or []
+
+                neon_api_connected = True
+                owner = proj.get("owner") or {}
+                sub_type = owner.get("subscription_type") or plan["subscriptionType"]
+                plan["subscriptionType"] = sub_type
+                plan["name"] = NEON_PLAN_LABELS.get(sub_type, f"Neon ({sub_type})")
+                plan["projectName"] = proj.get("name") or plan["projectName"]
+                reg_id = proj.get("region_id") or ""
+                if reg_id:
+                    short_reg = reg_id.replace("aws-", "")
+                    plan["region"] = NEON_REGION_LABELS.get(short_reg, reg_id)
+
+                ep = proj.get("default_endpoint_settings") or {}
+                if ep.get("autoscaling_limit_min_cu") is not None:
+                    plan["autoscalingMinCu"] = float(ep["autoscaling_limit_min_cu"])
+                if ep.get("autoscaling_limit_max_cu") is not None:
+                    plan["autoscalingMaxCu"] = float(ep["autoscaling_limit_max_cu"])
+                suspend_sec = int(ep.get("suspend_timeout_seconds") or 0)
+                plan["scaleToZeroMinutes"] = 5 if suspend_sec == 0 else round(suspend_sec / 60.0, 1)
+
+                if proj.get("history_retention_seconds"):
+                    plan["historyRetentionHours"] = round(int(proj["history_retention_seconds"]) / 3600.0, 1)
+                if proj.get("consumption_period_end"):
+                    plan["quotaResetAt"] = proj["consumption_period_end"]
+                if proj.get("consumption_period_start"):
+                    plan["consumptionPeriodStart"] = proj["consumption_period_start"]
+                if proj.get("branch_logical_size_limit_bytes"):
+                    plan["limits"]["storageBytes"] = int(proj["branch_logical_size_limit_bytes"])
+                if owner.get("branches_limit"):
+                    plan["limits"]["branches"] = int(owner["branches_limit"])
+
+                compute_cu_hours = round(float(proj.get("compute_time_seconds") or 0) / 3600.0, 4)
+                active_time_seconds = int(proj.get("active_time_seconds") or 0)
+                network_transfer_bytes = int(proj.get("data_transfer_bytes") or 0)
+                written_data_bytes = int(proj.get("written_data_bytes") or 0)
+                compute_last_active_at = proj.get("compute_last_active_at")
+
+                branches_count = len(raw_branches)
+                total_branch_logical = 0
+                for b in raw_branches:
+                    b_size = int(b.get("logical_size") or 0)
+                    total_branch_logical += b_size
+                    branches_list.append({
+                        "name": b.get("name") or b.get("id") or "branch",
+                        "primary": bool(b.get("primary") or b.get("default")),
+                        "state": b.get("current_state") or "ready",
+                        "logicalSizeBytes": b_size,
+                        "pgVersion": b.get("pg_version"),
+                        "updatedAt": b.get("updated_at"),
+                    })
+                logical_size_bytes = total_branch_logical
+        except urllib.error.HTTPError as exc:
+            neon_api_error = f"Neon API HTTP {exc.code}"
+        except Exception:
+            neon_api_error = "Neon API temporarily unreachable"
+
+    storage_limit = int(plan["limits"]["storageBytes"] or 1)
+    effective_storage = logical_size_bytes if logical_size_bytes is not None else db_size_bytes
+    storage_remaining = max(0, storage_limit - effective_storage)
+    storage_pct = round((effective_storage / storage_limit) * 100.0, 2)
+
+    # Estimate remaining uploads using real average snapshot size (or 600 KB default)
+    snap_count = excel_archive["historySnapshotsCount"]
+    if snap_count > 0:
+        avg_upload_bytes = max(
+            100 * 1024,
+            (excel_archive["historyExcelBytes"] + excel_archive["historyRowsGzipBytes"]) // snap_count,
+        )
+    else:
+        avg_upload_bytes = 600 * 1024
+    excel_archive["estimatedRemainingUploads"] = int(storage_remaining // avg_upload_bytes)
+
+    cu_limit = float(plan["limits"]["computeCuHours"] or 100.0)
+    net_limit = int(plan["limits"]["networkTransferBytes"] or 1)
+    br_limit = int(plan["limits"]["branches"] or 10)
+
+    return jsonify({
+        "status": {
+            "databaseKind": db_kind,
+            "neonApiConnected": neon_api_connected,
+            "neonApiError": neon_api_error,
+            "checkedAt": utc_iso(),
+        },
+        "plan": plan,
+        "usage": {
+            "dbSizeBytes": db_size_bytes,
+            "logicalSizeBytes": logical_size_bytes,
+            "effectiveStorageBytes": effective_storage,
+            "storageRemainingBytes": storage_remaining,
+            "storagePct": storage_pct,
+            "computeCuHours": compute_cu_hours,
+            "computePct": round((compute_cu_hours / cu_limit) * 100.0, 2) if compute_cu_hours is not None else None,
+            "activeTimeSeconds": active_time_seconds,
+            "networkTransferBytes": network_transfer_bytes,
+            "networkTransferPct": round((network_transfer_bytes / net_limit) * 100.0, 2) if network_transfer_bytes is not None else None,
+            "writtenDataBytes": written_data_bytes,
+            "branchesCount": branches_count,
+            "branchesPct": round((branches_count / br_limit) * 100.0, 2) if branches_count is not None else None,
+            "branches": branches_list,
+            "activeConnections": active_connections,
+            "connectionsPct": round((active_connections / max_connections) * 100.0, 2) if max_connections > 0 else 0.0,
+            "cacheHitRatio": cache_hit_ratio,
+            "xactCommit": xact_commit,
+            "computeLastActiveAt": compute_last_active_at,
+        },
+        "excelArchive": excel_archive,
+        "tables": tables_out,
+    })
 
 
 # ---------------------------------------------------------------------------

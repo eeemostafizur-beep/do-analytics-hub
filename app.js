@@ -20,7 +20,7 @@
     files: { title: "Data Upload & History", subtitle: "Permanently retained DO Excel files with full version history & restore", isAnalytics: false },
     insights: { title: "Visitor Analytics", subtitle: "Real-time usage analytics, daily traffic trends & activity logs", isAnalytics: false },
     admin: { title: "User Management", subtitle: "Create accounts, assign roles, and control access", isAnalytics: false },
-    cms: { title: "Admin CMS", subtitle: "Manage portal branding, announcements, theme & sign-up rules", isAnalytics: false }
+    cms: { title: "Admin CMS", subtitle: "Monitor Neon database storage & capacity, portal branding, announcements & sign-up rules", isAnalytics: false }
   };
 
   const ROLE_LABELS = {
@@ -163,6 +163,7 @@
   };
   const fmtBytes = (bytes) => {
     const b = Number(bytes) || 0;
+    if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
     if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
     if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
     return `${b} B`;
@@ -272,6 +273,186 @@
         : "Default settings";
     } catch (err) {
       toast(err.message, true);
+    }
+    loadNeonUsage(false);
+  }
+
+  function applyQuotaBar(barId, pctId, pctVal, defaultColorClass = "") {
+    const bar = $(barId);
+    const pill = $(pctId);
+    if (!bar || !pill) return;
+    if (pctVal === null || pctVal === undefined || Number.isNaN(Number(pctVal))) {
+      bar.style.width = "0%";
+      bar.className = `quota-fill ${defaultColorClass}`.trim();
+      pill.textContent = "Quota Only";
+      pill.className = "quota-pct muted";
+      return;
+    }
+    const p = Math.max(0, Number(pctVal));
+    const widthPct = p > 0 ? Math.max(2, Math.min(100, p)) : 0;
+    let sev = defaultColorClass;
+    let pillSev = "";
+    if (p >= 90) { sev = "crit"; pillSev = "crit"; }
+    else if (p >= 70) { sev = "warn"; pillSev = "warn"; }
+    bar.style.width = `${widthPct}%`;
+    bar.className = `quota-fill ${sev}`.trim();
+    pill.textContent = `${p < 1 && p > 0 ? p.toFixed(2) : p.toFixed(1)}%`;
+    pill.className = `quota-pct ${pillSev}`.trim();
+  }
+
+  function fmtDurationShort(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    if (s >= 3600) return `${(s / 3600).toFixed(1)} hrs`;
+    if (s >= 60) return `${Math.round(s / 60)} min`;
+    return `${Math.round(s)} sec`;
+  }
+
+  async function loadNeonUsage(showToast = false) {
+    if (!isAdmin() || !$("neonStorageVal")) return;
+    const btn = $("btnRefreshNeonUsage");
+    if (btn) { btn.disabled = true; btn.textContent = "Refreshing..."; }
+    try {
+      const data = await apiFetch("/api/admin/neon-usage");
+      renderNeonUsage(data);
+      if (showToast) toast("Neon storage & capacity metrics refreshed.");
+    } catch (err) {
+      if (showToast) toast(err.message, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "Refresh Usage"; }
+    }
+  }
+
+  function renderNeonUsage(d) {
+    if (!d) return;
+    const st = d.status || {};
+    const pl = d.plan || {};
+    const lim = pl.limits || {};
+    const u = d.usage || {};
+    const arc = d.excelArchive || {};
+    const tables = d.tables || [];
+
+    $("neonPlanBadge").textContent = `${pl.name || "Neon Free Plan"}${pl.pgVersion ? ` · PG ${pl.pgVersion}` : ""}`;
+    const srcBadge = $("neonSourceBadge");
+    if (st.neonApiConnected) {
+      srcBadge.textContent = "Live Neon API + SQL";
+      srcBadge.className = "pill-pos";
+    } else if (st.neonApiError) {
+      srcBadge.textContent = `Live SQL (${st.neonApiError})`;
+      srcBadge.className = "pill-warn";
+    } else {
+      srcBadge.textContent = "Live SQL + Plan Quotas";
+      srcBadge.className = "pill-info";
+    }
+    $("neonMonitorSubtitle").textContent = `Checked ${fmtDateTime(st.checkedAt)} · Region: ${pl.region || "Cloud"}`;
+
+    // 1. Storage Capacity
+    $("neonStorageVal").textContent = `${fmtBytes(u.effectiveStorageBytes)} / ${fmtBytes(lim.storageBytes)}`;
+    applyQuotaBar("neonStorageBar", "neonStoragePct", u.storagePct);
+    const storageExtra = u.logicalSizeBytes !== null && u.logicalSizeBytes !== undefined
+      ? `PG DB: ${fmtBytes(u.dbSizeBytes)} · Free: ${fmtBytes(u.storageRemainingBytes)}`
+      : `Remaining: ${fmtBytes(u.storageRemainingBytes)} · Est. ~${fmtInt(arc.estimatedRemainingUploads)} Excel uploads left`;
+    $("neonStorageSub").textContent = storageExtra;
+
+    // 2. Monthly Compute (CU-hours)
+    if (u.computeCuHours !== null && u.computeCuHours !== undefined) {
+      $("neonComputeVal").textContent = `${fmtNum(u.computeCuHours, 3)} / ${fmtNum(lim.computeCuHours, 0)} CU-hrs`;
+      applyQuotaBar("neonComputeBar", "neonComputePct", u.computePct, "indigo");
+      $("neonComputeSub").textContent = `Active time: ${fmtDurationShort(u.activeTimeSeconds)} · Autoscale ${pl.autoscalingMinCu}–${pl.autoscalingMaxCu} CU`;
+    } else {
+      $("neonComputeVal").textContent = `${fmtNum(lim.computeCuHours, 0)} CU-hrs / mo`;
+      applyQuotaBar("neonComputeBar", "neonComputePct", null, "indigo");
+      $("neonComputeSub").textContent = `Autoscale ${pl.autoscalingMinCu}–${pl.autoscalingMaxCu} CU · Scale-to-zero after ${pl.scaleToZeroMinutes} min`;
+    }
+
+    // 3. Public Network Transfer (Egress)
+    const resetDateStr = pl.quotaResetAt
+      ? new Date(pl.quotaResetAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+      : "1st of month";
+    if (u.networkTransferBytes !== null && u.networkTransferBytes !== undefined) {
+      $("neonEgressVal").textContent = `${fmtBytes(u.networkTransferBytes)} / ${fmtBytes(lim.networkTransferBytes)}`;
+      applyQuotaBar("neonEgressBar", "neonEgressPct", u.networkTransferPct, "indigo");
+      $("neonEgressSub").textContent = `Written: ${fmtBytes(u.writtenDataBytes || 0)} · Quotas reset ${resetDateStr}`;
+    } else {
+      $("neonEgressVal").textContent = `${fmtBytes(lim.networkTransferBytes)} / mo`;
+      applyQuotaBar("neonEgressBar", "neonEgressPct", null, "indigo");
+      $("neonEgressSub").textContent = `Monthly public transfer limit · Resets ${resetDateStr}`;
+    }
+
+    // 4. Branches & Restore Window
+    if (u.branchesCount !== null && u.branchesCount !== undefined) {
+      $("neonBranchesVal").textContent = `${fmtInt(u.branchesCount)} / ${fmtInt(lim.branches)} Branches`;
+      applyQuotaBar("neonBranchesBar", "neonBranchesPct", u.branchesPct, "indigo");
+      const primaryBr = (u.branches || []).find((b) => b.primary);
+      $("neonBranchesSub").textContent = `${primaryBr ? `Primary: ${primaryBr.name} · ` : ""}Restore history: ${pl.historyRetentionHours} hrs`;
+    } else {
+      $("neonBranchesVal").textContent = `Max ${fmtInt(lim.branches)} Branches`;
+      applyQuotaBar("neonBranchesBar", "neonBranchesPct", null, "indigo");
+      $("neonBranchesSub").textContent = `Instant restore history: ${pl.historyRetentionHours} hrs · Up to ${fmtInt(lim.projectsPerAccount)} projects`;
+    }
+
+    // 5. Connections & Buffer Cache
+    $("neonConnVal").textContent = `${fmtInt(u.activeConnections)} / ${fmtInt(lim.maxConnections)} Active`;
+    applyQuotaBar("neonConnBar", "neonConnPct", u.connectionsPct);
+    $("neonConnSub").textContent = `Cache Hit Ratio: ${fmtNum(u.cacheHitRatio, 1)}% · Commits: ${fmtInt(u.xactCommit)}`;
+
+    // 6. Retained Excel Archive Footprint
+    const arcPct = lim.storageBytes ? (arc.totalArchiveBytes / lim.storageBytes) * 100 : 0;
+    $("neonArchiveVal").textContent = fmtBytes(arc.totalArchiveBytes);
+    applyQuotaBar("neonArchiveBar", "neonArchivePct", arcPct, "indigo");
+    $("neonArchiveSub").textContent = `Active: ${fmtInt(arc.activeReportsCount)} files (${fmtBytes(arc.activeExcelBytes + arc.activeRowsGzipBytes)}) · History: ${fmtInt(arc.historySnapshotsCount)} snaps (${fmtBytes(arc.historyExcelBytes + arc.historyRowsGzipBytes)})`;
+
+    // Table Breakdown
+    const tbody = $("tableNeonTables")?.querySelector("tbody");
+    if (tbody) {
+      tbody.innerHTML = tables.length
+        ? tables.map((t) => `
+            <tr>
+              <td>
+                <div class="item-title">${escapeHtml(t.label)}</div>
+                <div class="item-code">${escapeHtml(t.name)}</div>
+              </td>
+              <td class="num">${fmtInt(t.rowCount)}</td>
+              <td class="num">${fmtBytes(t.tableBytes)}</td>
+              <td class="num">${fmtBytes(t.indexBytes)}</td>
+              <td class="num"><strong>${fmtBytes(t.totalBytes)}</strong></td>
+              <td class="num"><span class="pill-muted">${fmtNum(t.pctOfDb, 1)}%</span></td>
+            </tr>`).join("")
+        : `<tr><td colspan="6" class="hint-text">No table statistics available.</td></tr>`;
+    }
+
+    // Plan Specs List
+    const specs = [
+      ["Plan Tier", `${pl.name || "Neon Free Plan"} ($0/mo)`],
+      ["Project / Database", `${pl.projectName || "Neon"} · PG ${pl.pgVersion || "18"}`],
+      ["Cloud Region", pl.region || "—"],
+      ["Storage Capacity", `${fmtBytes(lim.storageBytes)} per project`],
+      ["Compute Allowance", `${fmtNum(lim.computeCuHours, 0)} CU-hrs / month`],
+      ["Autoscaling Range", `${pl.autoscalingMinCu} – ${pl.autoscalingMaxCu} CU (~1–8 GB RAM)`],
+      ["Scale-to-Zero Idle", `${pl.scaleToZeroMinutes} minutes`],
+      ["Network Transfer", `${fmtBytes(lim.networkTransferBytes)} / month`],
+      ["Branch Capacity", `${fmtInt(lim.branches)} branches / project`],
+      ["Instant Restore", `${pl.historyRetentionHours} hours PITR history`],
+      ["Max Connections", `${fmtInt(lim.maxConnections)} concurrent`],
+      ["Est. Remaining Uploads", `~${fmtInt(arc.estimatedRemainingUploads)} Excel files`],
+      ["Quota Reset Date", resetDateStr]
+    ];
+    const specsEl = $("neonSpecsList");
+    if (specsEl) {
+      specsEl.innerHTML = specs.map(([k, v]) => `
+        <div class="neon-spec-row">
+          <span class="neon-spec-key">${escapeHtml(k)}</span>
+          <span class="neon-spec-val">${escapeHtml(v)}</span>
+        </div>`).join("");
+    }
+
+    const apiHint = $("neonApiHint");
+    if (apiHint) {
+      if (!st.neonApiConnected && st.databaseKind === "neon") {
+        apiHint.classList.remove("hidden");
+        apiHint.innerHTML = `<strong>Optional Live Billing Sync:</strong> Database storage, table sizes, Excel archive footprint, and connections are 100% live from Neon Postgres. To also stream live <strong>Compute CU-hours</strong>, <strong>Network Egress</strong>, and <strong>Branch Logical Size</strong>, add <code>NEON_API_KEY</code> and <code>NEON_PROJECT_ID</code> in Vercel Environment Variables.`;
+      } else {
+        apiHint.classList.add("hidden");
+      }
     }
   }
 
@@ -2040,7 +2221,10 @@
       } catch (err) { toast(err.message, true); }
     });
 
-    // Admin CMS Form Submit
+    // Admin CMS Refresh Neon Usage & Form Submit
+    if ($("btnRefreshNeonUsage")) {
+      $("btnRefreshNeonUsage").addEventListener("click", () => loadNeonUsage(true));
+    }
     $("formCms").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = $("btnSaveCms"); btn.disabled = true; btn.textContent = "Saving...";
