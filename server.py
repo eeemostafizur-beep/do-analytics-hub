@@ -716,6 +716,53 @@ def app_js():
     return serve_static_text("app.js", "application/javascript; charset=utf-8")
 
 
+@app.get("/manifest.webmanifest")
+def manifest_webmanifest():
+    resp = serve_static_text("manifest.webmanifest", "application/manifest+json; charset=utf-8")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/sw.js")
+def service_worker_js():
+    resp = serve_static_text("sw.js", "application/javascript; charset=utf-8")
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
+
+PWA_ICONS = {
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "icon-maskable-512.png": "image/png",
+    "apple-touch-icon.png": "image/png",
+    "favicon.svg": "image/svg+xml",
+}
+
+
+@app.get("/icons/<path:filename>")
+def pwa_icon(filename: str):
+    ctype = PWA_ICONS.get(filename)
+    if not ctype:
+        return Response("Not found", status=404)
+    path = BASE_DIR / "icons" / filename
+    if not path.is_file():
+        return Response("Not found", status=404)
+    resp = Response(path.read_bytes(), content_type=ctype)
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@app.get("/favicon.ico")
+def favicon_ico():
+    path = BASE_DIR / "icons" / "icon-192.png"
+    if not path.is_file():
+        return Response("", status=204)
+    resp = Response(path.read_bytes(), content_type="image/png")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
 @app.get("/healthz")
 def healthz():
     with DBConnection() as db:
@@ -2052,8 +2099,8 @@ def ensure_db_ready():
 
 @app.before_request
 def _ensure_db_on_request():
-    # Skip DB init for static frontend asset fetches so initial shell loads instantaneously
-    if request.path in ("/", "/styles.css", "/app.js", "/favicon.ico"):
+    # Skip DB init for static frontend & PWA asset fetches so initial shell loads instantaneously
+    if request.path in ("/", "/styles.css", "/app.js", "/manifest.webmanifest", "/sw.js", "/favicon.ico") or request.path.startswith("/icons/"):
         return None
     ensure_db_ready()
     return None

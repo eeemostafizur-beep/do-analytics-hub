@@ -3064,9 +3064,125 @@
     });
   }
 
-  /* -------------------- Bootstrap -------------------- */
+  /* -------------------- Bootstrap & Mobile PWA Install -------------------- */
+  let deferredInstallPrompt = null;
+
+  function isStandalonePwa() {
+    return (
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function isIosDevice() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent || "") ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  }
+
+  function isMobileViewport() {
+    return window.innerWidth <= 960 || /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "");
+  }
+
+  function updateInstallUi() {
+    const installed = isStandalonePwa();
+    const canOffer = !installed && (Boolean(deferredInstallPrompt) || isIosDevice() || isMobileViewport());
+    ["btnInstallAuth", "btnInstallSidebar", "btnInstallMenu"].forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.toggle("hidden", !canOffer);
+    });
+
+    const banner = $("pwaInstallBanner");
+    if (!banner) return;
+    const dismissedAt = Number(localStorage.getItem("dpl_pwa_dismissed") || 0);
+    const recentlyDismissed = dismissedAt && (Date.now() - dismissedAt) < 3 * 24 * 3600 * 1000;
+    const showBanner = !installed && !recentlyDismissed && (Boolean(deferredInstallPrompt) || (isIosDevice() && isMobileViewport()));
+    banner.classList.toggle("hidden", !showBanner);
+    if (showBanner && $("pwaBannerSub")) {
+      $("pwaBannerSub").textContent = deferredInstallPrompt
+        ? "One-tap install to your home screen"
+        : "Tap Install for quick iPhone Home Screen steps";
+    }
+  }
+
+  function showInstallGuideModal() {
+    const body = $("installGuideBody");
+    if (!body) return;
+    if (isIosDevice()) {
+      body.innerHTML = `
+        <div class="install-step"><span class="install-step-num">1</span><div>Open <strong>dpl-do.vercel.app</strong> in <strong>Safari</strong> on your iPhone or iPad.</div></div>
+        <div class="install-step"><span class="install-step-num">2</span><div>Tap the <strong>Share</strong> button (square with upward arrow) at the bottom of Safari.</div></div>
+        <div class="install-step"><span class="install-step-num">3</span><div>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</div></div>`;
+    } else {
+      body.innerHTML = `
+        <div class="install-step"><span class="install-step-num">1</span><div>Open <strong>dpl-do.vercel.app</strong> in <strong>Chrome</strong> or <strong>Edge</strong> on your phone.</div></div>
+        <div class="install-step"><span class="install-step-num">2</span><div>Tap the browser menu (<strong>⋮</strong> in the top-right corner).</div></div>
+        <div class="install-step"><span class="install-step-num">3</span><div>Tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>) to launch DPL DO full-screen like a native app.</div></div>`;
+    }
+    openModal("modalInstallGuide");
+  }
+
+  async function triggerPwaInstall() {
+    if (deferredInstallPrompt) {
+      try {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === "accepted") {
+          toast("Installing DPL DO app on your device...");
+          $("pwaInstallBanner")?.classList.add("hidden");
+        }
+      } catch (_) {
+        showInstallGuideModal();
+      }
+      deferredInstallPrompt = null;
+      updateInstallUi();
+    } else {
+      showInstallGuideModal();
+    }
+  }
+
+  function initPwa() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateInstallUi();
+    });
+
+    window.addEventListener("appinstalled", () => {
+      deferredInstallPrompt = null;
+      updateInstallUi();
+      toast("DPL DO app installed!");
+    });
+
+    ["btnInstallAuth", "btnInstallSidebar", "btnInstallMenu", "btnPwaBannerInstall"].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener("click", () => {
+        if ($("profileDropdown")) $("profileDropdown").classList.add("hidden");
+        triggerPwaInstall();
+      });
+    });
+
+    if ($("btnPwaBannerDismiss")) {
+      $("btnPwaBannerDismiss").addEventListener("click", () => {
+        try { localStorage.setItem("dpl_pwa_dismissed", String(Date.now())); } catch (_) {}
+        $("pwaInstallBanner")?.classList.add("hidden");
+      });
+    }
+
+    updateInstallUi();
+  }
+
   async function init() {
     bindEvents();
+    initPwa();
+    // Honor Android/iOS launcher shortcut query param (?view=groups|files|history-compare)
+    try {
+      const qView = new URLSearchParams(window.location.search).get("view");
+      if (qView && VIEW_META[qView]) state.activeView = qView;
+    } catch (_) {}
     // Verify backend API + database connectivity
     try {
       const h = await fetch("/healthz", { credentials: "same-origin" });

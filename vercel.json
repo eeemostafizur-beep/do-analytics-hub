@@ -4,7 +4,7 @@
   "functions": {
     "server.py": {
       "maxDuration": 60,
-      "includeFiles": "{index.html,styles.css,app.js}"
+      "includeFiles": "{index.html,styles.css,app.js,manifest.webmanifest,sw.js,icons/**}"
     }
   }
 }
