@@ -261,7 +261,7 @@
         <div class="page-head">
           <div>
             <h1 id="viewTitle">Dashboard</h1>
-            <p id="viewSubtitle" class="subtitle">Multi-Unit Delivery Order, Sales Return &amp; Dispatch Analysis</p>
+            <p id="viewSubtitle" class="subtitle">Multi-Unit Delivery Order, Sales Return &amp; DO Cancel Analysis</p>
           </div>
           <span id="datasetBadge" class="status-pill hidden">0 units · 0 rows</span>
         </div>
@@ -293,7 +293,7 @@
                 <option value="POS">Positive Net DO (&gt; 0)</option>
                 <option value="NEG">Negative Net DO (&lt; 0)</option>
                 <option value="SR">Has Sales Return (SR &gt; 0)</option>
-                <option value="DC">Has Delivery/DC (DC &gt; 0)</option>
+                <option value="DC">Has DO Cancel (DC &gt; 0)</option>
               </select>
             </div>
             <div class="filter-group filter-search">
@@ -318,7 +318,7 @@
               <div id="kpiSrSub" class="kpi-sub">—% of Gross DO</div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">Delivery / DC</div>
+              <div class="kpi-label">DO Cancel (DC)</div>
               <div id="kpiDc" class="kpi-value text-indigo">—</div>
               <div id="kpiDcSub" class="kpi-sub">—% of Gross DO</div>
             </div>
@@ -355,7 +355,7 @@
                     <th>Head / Channel</th>
                     <th class="num">Gross DO Value</th>
                     <th class="num">Sales Return (SR)</th>
-                    <th class="num">Delivery / DC</th>
+                    <th class="num">DO Cancel (DC)</th>
                     <th class="num">Net DO Value</th>
                     <th class="num">Net Realization</th>
                     <th class="num">Filtered SKUs</th>
@@ -429,7 +429,7 @@
                 <select id="ncgpChartMetric" class="mini-select">
                   <option value="NET_DO">By Net DO</option>
                   <option value="TOTAL_DO">By Gross DO</option>
-                  <option value="TOTAL_DC">By DC Value</option>
+                  <option value="TOTAL_DC">By DO Cancel (DC)</option>
                   <option value="TOTAL_SR">By Sales Return</option>
                 </select>
               </div>
@@ -497,7 +497,7 @@
               <table class="data-table" id="tableUnitSummary">
                 <thead>
                   <tr>
-                    <th>Unit</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Gross DO</th><th class="num">Sales Return</th><th class="num">SR %</th><th class="num">Delivery / DC</th><th class="num">DC %</th><th class="num">Net DO</th><th class="num">Net Qty</th>
+                    <th>Unit</th><th>Period / Date</th><th class="num">SKUs</th><th class="num">Gross DO</th><th class="num">Sales Return</th><th class="num">SR %</th><th class="num">DO Cancel (DC)</th><th class="num">DC %</th><th class="num">Net DO</th><th class="num">Net Qty</th>
                   </tr>
                 </thead>
                 <tbody></tbody>
@@ -522,7 +522,7 @@
                 <select id="compareMetric" class="mini-select">
                   <option value="NET_DO">Metric: Net DO</option>
                   <option value="TOTAL_DO">Metric: Gross DO</option>
-                  <option value="TOTAL_DC">Metric: Delivery / DC</option>
+                  <option value="TOTAL_DC">Metric: DO Cancel (DC)</option>
                   <option value="TOTAL_SR">Metric: Sales Return</option>
                   <option value="NET_QTY">Metric: Net Qty</option>
                 </select>
@@ -600,7 +600,7 @@
                 <div class="card-header">
                   <div>
                     <h3>Date-Wise DO Trend</h3>
-                    <p id="dateTrendSubtitle">Chronological Gross DO, Delivery / DC &amp; Net DO across uploaded dates</p>
+                    <p id="dateTrendSubtitle">Chronological Gross DO, DO Cancel (DC) &amp; Net DO across uploaded dates</p>
                   </div>
                   <span id="dateTrendUnitBadge" class="status-pill">ALL.Net</span>
                 </div>
@@ -650,7 +650,7 @@
             <section class="kpi-grid">
               <div class="kpi-card"><div class="kpi-label">Δ Gross DO</div><div id="cmpGrossDelta" class="kpi-value">—</div><div id="cmpGrossSub" class="kpi-sub">—</div></div>
               <div class="kpi-card"><div class="kpi-label">Δ Sales Return</div><div id="cmpSrDelta" class="kpi-value">—</div><div id="cmpSrSub" class="kpi-sub">—</div></div>
-              <div class="kpi-card"><div class="kpi-label">Δ Delivery / DC</div><div id="cmpDcDelta" class="kpi-value">—</div><div id="cmpDcSub" class="kpi-sub">—</div></div>
+              <div class="kpi-card"><div class="kpi-label">Δ DO Cancel (DC)</div><div id="cmpDcDelta" class="kpi-value">—</div><div id="cmpDcSub" class="kpi-sub">—</div></div>
               <div class="kpi-card kpi-highlight"><div class="kpi-label">Δ Net DO Variance</div><div id="cmpNetDelta" class="kpi-value">—</div><div id="cmpNetSub" class="kpi-sub">—</div></div>
               <div class="kpi-card"><div class="kpi-label">Δ Net Qty</div><div id="cmpQtyDelta" class="kpi-value">—</div><div id="cmpQtySub" class="kpi-sub">—</div></div>
               <div class="kpi-card"><div class="kpi-label">SKU Movement</div><div id="cmpSkuMove" class="kpi-value">—</div><div id="cmpSkuSub" class="kpi-sub">—</div></div>
@@ -727,7 +727,7 @@
               <table class="data-table sortable" id="tablePivot">
                 <thead>
                   <tr>
-                    <th data-sort="key">Group (NCGP) &gt; Item Class</th><th class="num" data-sort="skus">SKUs</th><th class="num" data-sort="TOTAL_DO">Gross DO</th><th class="num" data-sort="TOTAL_DO_QTY">Gross Qty</th><th class="num" data-sort="TOTAL_SR">Sales Return</th><th class="num" data-sort="srPct">SR %</th><th class="num" data-sort="TOTAL_DC">Delivery / DC</th><th class="num" data-sort="dcPct">DC %</th><th class="num" data-sort="NET_DO">Net DO</th><th class="num" data-sort="NET_QTY">Net Qty</th>
+                    <th data-sort="key">Group (NCGP) &gt; Item Class</th><th class="num" data-sort="skus">SKUs</th><th class="num" data-sort="TOTAL_DO">Gross DO</th><th class="num" data-sort="TOTAL_DO_QTY">Gross Qty</th><th class="num" data-sort="TOTAL_SR">Sales Return</th><th class="num" data-sort="srPct">SR %</th><th class="num" data-sort="TOTAL_DC">DO Cancel (DC)</th><th class="num" data-sort="dcPct">DC %</th><th class="num" data-sort="NET_DO">Net DO</th><th class="num" data-sort="NET_QTY">Net Qty</th>
                   </tr>
                 </thead>
                 <tbody></tbody>

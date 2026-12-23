@@ -12,7 +12,7 @@
   ];
 
   const VIEW_META = {
-    overview: { title: "Dashboard", subtitle: "Multi-Unit Delivery Order, Sales Return & Dispatch Analysis", isAnalytics: true },
+    overview: { title: "Dashboard", subtitle: "Multi-Unit Delivery Order, Sales Return & DO Cancel Analysis", isAnalytics: true },
     compare: { title: "Unit Comparison", subtitle: "Side-by-side scorecard & cross-unit reconciliation matrix", isAnalytics: true },
     "history-compare": { title: "Historical Comparison", subtitle: "Compare any report snapshot against previous uploads", isAnalytics: false },
     groups: { title: "Group > Item Class", subtitle: "Sort & drill down by Group (NCGP) > Item Class DO values", isAnalytics: true },
@@ -713,7 +713,7 @@
       const totalDoQty = toNum(norm.TOTAL_DO_QTY ?? norm.GROSS_DO_QTY ?? norm.DO_QTY);
       const totalSr = toNum(norm.TOTAL_SR ?? norm.SALES_RETURN ?? norm.SR);
       const totalSrQty = toNum(norm.TOTAL_SR_QTY ?? norm.SR_QTY);
-      const totalDc = toNum(norm.TOTAL_DC ?? norm.DC ?? norm.DELIVERY_CHALLAN);
+      const totalDc = toNum(norm.TOTAL_DC ?? norm.DC ?? norm.DO_CANCEL ?? norm.DELIVERY_CHALLAN);
       const totalDcQty = toNum(norm.TOTAL_DC_QTY ?? norm.DC_QTY);
       const doVal = norm.DO !== undefined && norm.DO !== "" ? toNum(norm.DO) : (totalDo - totalSr - totalDc);
       const netQty = norm.NET_QTY !== undefined && norm.NET_QTY !== "" ? toNum(norm.NET_QTY) : (totalDoQty - totalSrQty - totalDcQty);
@@ -1225,7 +1225,7 @@
         labels: unitStats.map((x) => x.label),
         datasets: [
           { label: "Gross DO", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_DO)), backgroundColor: "#2563eb", borderRadius: 5 },
-          { label: "Delivery / DC", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_DC)), backgroundColor: "#6366f1", borderRadius: 5 },
+          { label: "DO Cancel (DC)", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_DC)), backgroundColor: "#6366f1", borderRadius: 5 },
           { label: "Sales Return", data: unitStats.map((x) => scaleVal(x.sum.TOTAL_SR)), backgroundColor: "#f59e0b", borderRadius: 5 },
           { label: "Net DO", data: unitStats.map((x) => scaleVal(x.sum.NET_DO)), backgroundColor: unitStats.map((x) => (x.sum.NET_DO >= 0 ? "#10b981" : "#ef4444")), borderRadius: 5 }
         ]
@@ -1242,7 +1242,7 @@
     state.charts.waterfall = new Chart($("chartWaterfall"), {
       type: "bar",
       data: {
-        labels: ["Gross DO", "Sales Return (-)", "Delivery / DC (-)", "Net Discount (-)", "Net DO"],
+        labels: ["Gross DO", "Sales Return (-)", "DO Cancel (-)", "Net Discount (-)", "Net DO"],
         datasets: [{
           label: "Value",
           data: [scaleVal(activeSum.TOTAL_DO), -scaleVal(activeSum.TOTAL_SR), -scaleVal(activeSum.TOTAL_DC), -scaleVal(activeSum.NET_DISC), scaleVal(activeSum.NET_DO)],
@@ -1300,7 +1300,7 @@
         labels: compArr.map((x) => `Co. ${x[0]}`),
         datasets: [
           { label: "Gross DO", data: compArr.map((x) => scaleVal(x[1].gross)), backgroundColor: "#2563eb", borderRadius: 5 },
-          { label: "Delivery / DC", data: compArr.map((x) => scaleVal(x[1].dc)), backgroundColor: "#6366f1", borderRadius: 5 },
+          { label: "DO Cancel (DC)", data: compArr.map((x) => scaleVal(x[1].dc)), backgroundColor: "#6366f1", borderRadius: 5 },
           { label: "Net DO", data: compArr.map((x) => scaleVal(x[1].net)), backgroundColor: compArr.map((x) => (x[1].net >= 0 ? "#10b981" : "#ef4444")), borderRadius: 5 }
         ]
       },
@@ -2014,7 +2014,7 @@
             fill: false, tension: 0.25, borderWidth: 2.2, pointRadius: 4, borderRadius: 5
           },
           {
-            label: "Delivery / DC",
+            label: "DO Cancel (DC)",
             data: enrichedAsc.map((s) => scaleVal(s.summary.TOTAL_DC)),
             borderColor: "#6366f1", backgroundColor: isSingle ? "#6366f1" : "rgba(99,102,241,0.10)",
             fill: false, tension: 0.25, borderWidth: 2, pointRadius: 3.5, borderRadius: 5
@@ -2076,7 +2076,7 @@
       SKUS: s.summary.skus,
       GROSS_DO: s.summary.TOTAL_DO * f,
       SALES_RETURN: s.summary.TOTAL_SR * f,
-      DELIVERY_DC: s.summary.TOTAL_DC * f,
+      DO_CANCEL_DC: s.summary.TOTAL_DC * f,
       NET_DO: s.summary.NET_DO * f,
       NET_QTY: s.summary.NET_QTY * f,
       DELTA_NET_DO_VS_PREV: s.deltaNet === null ? "" : s.deltaNet * f,
@@ -2150,7 +2150,7 @@
 
     setDeltaKpi("cmpGrossDelta", "cmpGrossSub", cSum.TOTAL_DO, pSum.TOTAL_DO);
     setDeltaKpi("cmpSrDelta", "cmpSrSub", cSum.TOTAL_SR, pSum.TOTAL_SR, true);
-    setDeltaKpi("cmpDcDelta", "cmpDcSub", cSum.TOTAL_DC, pSum.TOTAL_DC);
+    setDeltaKpi("cmpDcDelta", "cmpDcSub", cSum.TOTAL_DC, pSum.TOTAL_DC, true);
     setDeltaKpi("cmpNetDelta", "cmpNetSub", cSum.NET_DO, pSum.NET_DO);
     setDeltaKpi("cmpQtyDelta", "cmpQtySub", cSum.NET_QTY, pSum.NET_QTY, false, true);
 
@@ -2171,7 +2171,7 @@
     state.charts.cmpTotals = new Chart($("chartCompareTotals"), {
       type: "bar",
       data: {
-        labels: ["Gross DO", "Sales Return", "Delivery / DC", "Net DO"],
+        labels: ["Gross DO", "Sales Return", "DO Cancel (DC)", "Net DO"],
         datasets: [
           { label: `Previous (A): ${prevLabel}`, data: [scaleVal(pSum.TOTAL_DO), scaleVal(pSum.TOTAL_SR), scaleVal(pSum.TOTAL_DC), scaleVal(pSum.NET_DO)], backgroundColor: "#94a3b8", borderRadius: 5 },
           { label: `Current (B): ${currLabel}`, data: [scaleVal(cSum.TOTAL_DO), scaleVal(cSum.TOTAL_SR), scaleVal(cSum.TOTAL_DC), scaleVal(cSum.NET_DO)], backgroundColor: "#2563eb", borderRadius: 5 }
